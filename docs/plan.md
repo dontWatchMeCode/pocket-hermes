@@ -79,6 +79,8 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   (`turn_id`/`segment`/`offset`), `tool.start`, `tool.complete`, `message.complete`,
   `session.info`, `session.title`.
 - `session.interrupt` as the only Stop. Closing the browser socket detaches; it does not cancel.
+- A live activity line above the composer: the running tool's label (else Thinking/Working) and
+  the delegated-worker count from `session.usage.active_subagents`.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and

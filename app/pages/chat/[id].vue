@@ -15,7 +15,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id)
+const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, activity, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id)
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 const hasContent = computed(() =>
@@ -209,6 +209,13 @@ onMounted(() => {
       <p v-if="!connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
         Reconnecting to the gateway…
       </p>
+      <div v-if="activity" class="flex items-center gap-2 pb-2 text-xs text-neutral-400" role="status">
+        <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" />
+        <span>{{ activity.label }}</span>
+        <span v-if="activity.subagents > 0" class="text-neutral-500">
+          · {{ activity.subagents }} subagent{{ activity.subagents === 1 ? '' : 's' }}
+        </span>
+      </div>
       <p v-if="error && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }} <button type="button" class="underline" @click="retry">
           Reconnect
