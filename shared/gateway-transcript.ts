@@ -8,9 +8,9 @@ export interface TranscriptState {
   error: string
   sequence: number
   segment: number
-  /** Index in the active message where the current segment's parts begin. */
+  /** Index of the first part written since the last seal (a seal starts a fresh chunk). */
   segmentStart: number
-  /** Gateway offset of the first chunk of the current segment. */
+  /** Gateway offset the current chunk starts at; offsets are compared relative to it. */
   segmentBase: number
   sealed: boolean
 }
@@ -54,12 +54,13 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       next.segmentStart = message.parts.length
       next.segmentBase = offset ?? 0
     }
-    if (!value && !next.sealed) return
+    // An empty chunk is a boundary marker, not transcript content.
+    if (!value) return
     const last = message.parts.at(-1)
     const append = !next.sealed && last?.type === type
     if (append && last) {
-      // Hermes offsets count UTF-16 units of the segment already sent, and a tool row does
-      // not start a new segment: measure against every text part of this segment.
+      // Hermes offsets count UTF-16 units already sent for this chunk's segment; a seal
+      // (tool row, interim) starts a new chunk, so measure from there.
       let sent = 0
       for (let index = next.segmentStart; index < message.parts.length; index++) {
         const part = message.parts[index]

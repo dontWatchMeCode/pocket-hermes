@@ -32,6 +32,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let attaching = false
   let hydrating = true
   let started = false
+  let attachGeneration = 0
   let buffered: Parameters<typeof applyGatewayEvent>[1][] = []
   let unsubscribe = () => {}
   const pendingKey = `hermes-pending-${id}`
@@ -63,6 +64,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     if (disposed || attaching) return
     attaching = true
     hydrating = true
+    const generation = ++attachGeneration
+    const stale = () => disposed || !started || generation !== attachGeneration
     try {
       const client = await ensureGateway()
       if (disposed) return
@@ -75,12 +78,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       const snapshot = await gatewayRequest<SessionResumeResult>('session.resume', {
         session_id: id, omit_messages: true, close_on_disconnect: false
       })
-      if (disposed) return
+      if (stale()) return
       runtimeId = snapshot.session_id
       if (!runtimeId) throw new Error('Gateway returned no runtime session id')
       model.value = String(snapshot.info?.model ?? 'hermes-agent')
       await loadHistory()
-      if (disposed) return
+      if (stale()) return
       const inflight = snapshot.inflight
       if (snapshot.running || inflight?.streaming) {
         const last = messages.value.at(-1)
@@ -106,7 +109,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       uncertainPrompt.value = snapshot.running ? (sessionStorage.getItem(pendingKey) ?? '') : ''
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
-      if (disposed) return
+      if (stale()) return
       hydrating = false
       attached.value = false
       flushBuffer()
@@ -194,6 +197,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   function stop() {
     if (!started) return
+    attachGeneration++
     started = false
     unsubscribe()
     attached.value = false

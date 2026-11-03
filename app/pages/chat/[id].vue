@@ -83,10 +83,14 @@ watch([historyStatus, data, mounted, initialising], () => {
   if (!hasContent.value && !initialising.value) historyReady.value = true
 }, { immediate: true })
 
-async function revealHistory() {
-  if (historyReady.value) return
+async function scrollTranscriptToBottom() {
   await nextTick()
   if (viewport.value) viewport.value.scrollTop = viewport.value.scrollHeight
+}
+
+async function revealHistory() {
+  if (historyReady.value) return
+  await scrollTranscriptToBottom()
   historyReady.value = true
 }
 
@@ -199,7 +203,7 @@ watch(mock, (value) => {
   // resolve again: re-run the measure-and-scroll step when the real chat comes back.
   if (value) historyReady.value = true
   else {
-    void nextTick(() => revealHistory())
+    void scrollTranscriptToBottom()
   }
   if (!value) setSessionActivity(id, null)
 })
