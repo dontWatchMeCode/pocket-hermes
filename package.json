@@ -14,8 +14,6 @@
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.0",
-    "@ai-sdk/vue": "^4.0.0",
     "@comark/nuxt": "^0.7.0",
     "@iconify-json/lucide": "^1.2.0",
     "@nuxt/ui": "^4.10.0",

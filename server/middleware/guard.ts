@@ -1,7 +1,7 @@
-// Host allowlist (DNS rebinding) + abuse caps on the one route that spends money.
+// HTTP Host allowlist (DNS rebinding) and client log abuse limits.
+// WebSocket origin, payload and submission limits live in routes/api/gateway.ts.
 
 const CHAT_WINDOW_MS = 60_000
-const CHAT_MAX_REQUESTS = 20
 const LOG_MAX_REQUESTS = 60
 const MAX_BODY_BYTES = 2_000_000
 
@@ -23,16 +23,15 @@ export default defineEventHandler((event) => {
     }
   }
 
-  const isChat = event.path.startsWith('/api/chat')
   const isLog = event.path.startsWith('/api/log')
-  if (!isChat && !isLog) return
+  if (!isLog) return
 
   const declared = Number(getRequestHeader(event, 'content-length') ?? 0)
   if (declared > MAX_BODY_BYTES) {
     throw createError({ statusCode: 413, statusMessage: 'Payload too large' })
   }
 
-  const limit = isChat ? CHAT_MAX_REQUESTS : LOG_MAX_REQUESTS
+  const limit = LOG_MAX_REQUESTS
 
   const now = Date.now()
   const key = getRequestIP(event, { xForwardedFor: false }) ?? 'local'

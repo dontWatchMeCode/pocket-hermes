@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { useChat } from '@ai-sdk/vue'
-import { DefaultChatTransport, type UIMessage } from 'ai'
+import type { HistoryPage } from '~~/shared/chat'
 
 const route = useRoute()
 const id = route.params.id as string
@@ -16,34 +15,16 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-type HistoryPage = { id: string, messages: UIMessage[], nextOffset: number | null, latestId: number | null }
-
-const { data, pending: historyPending, status: historyStatus, error: historyError } = useLazyFetch<HistoryPage>(
-  `/api/sessions/${id}/messages`,
-  { key: `messages-${id}`, server: false, default: () => ({ id, messages: [], nextOffset: null, latestId: null }) }
-)
-
-const { messages, status, error, sendMessage, stop } = useChat({
-  id,
-  messages: data.value?.messages ?? [],
-  transport: new DefaultChatTransport({
-    api: '/api/chat',
-    body: () => ({ sessionId: id })
-  }),
-  onFinish: () => {
-    void refreshNuxtData('sessions')
-  }
-})
+const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id)
+const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 const hasContent = computed(() =>
-  messages.value.some(message => message.parts?.some(part => part.type === 'text' && part.text?.trim()))
+  messages.value.some(message => message.parts?.some(part => part.type === 'data-tool' || ((part.type === 'text' || part.type === 'reasoning') && part.text?.trim())))
 )
 
 // useLazyFetch resolves after first paint; adopt the transcript once it lands.
 watch([historyStatus, data, mounted], () => {
-  if (historyStatus.value !== 'success' || !mounted.value || historyReady.value) return
-  const loaded = data.value?.messages ?? []
-  if (!messages.value.length && loaded.length) messages.value = loaded
+  if (historyStatus.value !== 'success' || !mounted.value) return
   nextOffset.value = data.value?.nextOffset ?? null
   historyBoundary = data.value?.latestId ?? null
   if (!hasContent.value) historyReady.value = true
@@ -111,10 +92,18 @@ const title = computed(() => sessions.value?.find(session => session.id === id)?
 
 function submit() {
   const text = input.value.trim()
-  if (!text) return
+  if (!text || !connected.value) return
+  followBottom.value = true
   input.value = ''
-  sendMessage({ text })
+  void sendMessage({ text })
 }
+
+watch(connected, (ready) => {
+  if (!ready || !pending.value) return
+  const text = pending.value
+  pending.value = ''
+  void sendMessage({ text })
+})
 
 onMounted(() => {
   mounted.value = true
@@ -126,10 +115,6 @@ onMounted(() => {
   })
   if (transcript.value) observer.observe(transcript.value)
   onBeforeUnmount(() => observer.disconnect())
-  if (pending.value) {
-    sendMessage({ text: pending.value })
-    pending.value = ''
-  }
 })
 </script>
 
@@ -140,7 +125,7 @@ onMounted(() => {
         {{ title }}
       </p>
       <span class="ml-auto shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-neutral-400">
-        hermes-agent
+        {{ model }}
       </span>
     </header>
 
@@ -158,7 +143,7 @@ onMounted(() => {
           </UButton>
         </div>
         <div
-          v-if="!mounted || historyPending || historyStatus === 'idle'"
+          v-if="!mounted || historyPending"
           class="flex items-center justify-center gap-2 py-16 text-sm text-neutral-400"
           aria-live="polite"
         >
@@ -171,7 +156,7 @@ onMounted(() => {
           class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
         >
           Could not load this conversation's history — the gateway did not answer.
-          <button type="button" class="underline" @click="refreshNuxtData(`messages-${id}`)">
+          <button type="button" class="underline" @click="retry">
             Retry
           </button>
         </div>
@@ -207,13 +192,33 @@ onMounted(() => {
       </div>
     </div>
 
-    <p v-if="error" class="mx-auto w-full max-w-3xl px-4 pb-2 text-sm text-(--ui-error)">
-      {{ error.message }}
-    </p>
+    <div class="mx-auto w-full max-w-3xl px-4">
+      <ChatGatewayControls
+        :controls="controls"
+        :disabled="!connected"
+        @approve="approve"
+        @answer="answer"
+      />
+      <p v-if="!connected" class="pb-2 text-sm text-neutral-400" role="status">
+        Connecting to gateway…
+      </p>
+      <p v-if="error" class="pb-2 text-sm text-(--ui-error)" role="alert">
+        {{ error.message }} <button type="button" class="underline" @click="retry">
+          Reconnect
+        </button>
+      </p>
+      <p v-if="uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
+        A previous submission could not be confirmed. Check history before sending it again.
+        <button type="button" class="underline" @click="input = uncertainPrompt">
+          Copy to draft
+        </button>
+      </p>
+    </div>
 
     <ChatComposer
       v-model="input"
       :status="status"
+      :disabled="!connected || historyPending"
       @submit="submit"
       @stop="stop()"
     />

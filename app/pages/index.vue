@@ -1,19 +1,27 @@
 <script setup lang="ts">
+import { randomId } from '~~/shared/ids'
+
 const input = ref('')
 const pending = useState<string>('pendingPrompt', () => '')
+const creating = ref(false)
+const error = ref('')
+let requestId: string | undefined
 
-// randomUUID needs a secure context; plain-http tailnet IP throws.
-function newSessionId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
-}
-
-function submit() {
+async function submit() {
   const text = input.value.trim()
-  if (!text) return
-  const id = newSessionId()
-  pending.value = text
-  input.value = ''
-  return navigateTo(`/chat/${id}`)
+  if (!text || creating.value) return
+  creating.value = true
+  error.value = ''
+  requestId ??= randomId()
+  try {
+    const { createGatewaySession } = await import('~/utils/gateway')
+    const id = await createGatewaySession(requestId)
+    pending.value = text
+    await refreshNuxtData('sessions')
+    await navigateTo(`/chat/${id}`)
+  } catch {
+    error.value = 'Could not create a gateway session. Your draft is unchanged; try again.'
+  } finally { creating.value = false }
 }
 </script>
 
@@ -27,9 +35,13 @@ function submit() {
 
     <ChatComposer
       v-model="input"
-      status="ready"
+      :status="creating ? 'submitted' : 'ready'"
+      :disabled="creating"
       placeholder="Ask Hermes anything…"
       @submit="submit"
     />
+    <p v-if="error" class="px-4 pb-3 text-center text-sm text-(--ui-error)" role="alert">
+      {{ error }}
+    </p>
   </div>
 </template>

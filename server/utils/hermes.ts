@@ -17,6 +17,8 @@ export interface HermesMessage {
   tool_name: string | null
   display_kind: string | null
   reasoning_content: string | null
+  tool_call_id?: string | null
+  tool_calls?: Array<{ id?: string, call_id?: string, function?: { name?: string, arguments?: unknown } }> | null
   timestamp: number
 }
 
@@ -47,10 +49,12 @@ export function hermesHeaders(extra: Record<string, string> = {}): Record<string
 export async function hermesGet<T>(path: string): Promise<T> {
   const { baseUrl } = gatewayConfig()
   try {
-    return (await $fetch(`${baseUrl}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       headers: hermesHeaders(),
-      timeout: 20_000
-    })) as T
+      signal: AbortSignal.timeout(20_000)
+    })
+    if (!response.ok) throw Object.assign(new Error('Gateway request failed'), { statusCode: response.status })
+    return await response.json() as T
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
     // Keep the upstream URL in the log; a 404 is an expected answer, not an incident.

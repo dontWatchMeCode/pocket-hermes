@@ -25,18 +25,18 @@ session decision below says keep it.
 
 | Topic | Decision | Why | Reversible? |
 |---|---|---|---|
-| Transport | Nitro route proxies `/api/chat` to Hermes `/v1/chat/completions` with `streamText` from `@ai-sdk/openai` pointed at `baseURL: HERMES_URL/v1` | Client keeps the stock AI SDK UI protocol, so the template's chat components work untouched; the gateway key stays server-side | Yes, swap the route |
-| Session identity | Send `X-Hermes-Session-Id` from the proxy so threads continue server-side in `state.db` and show up in TUI/dashboard | Sessions then exist once, on the box, not per-client | Yes |
-| Auth | Tailscale only; no login screen in v1. `<meta name="robots">` noindex, no public route | Single user, already behind a private tailnet | Yes, add `nuxt-auth-utils` later |
+| Transport | Nitro WebSocket proxy `/api/gateway` to the Hermes gateway's canonical JSON-RPC `/api/ws`; the server holds Dashboard credentials and mints a one-use ticket per connection | Same session authority as Desktop/TUI/CLI, so conversations continue across surfaces; live tools, approvals and clarify questions; the key never reaches the browser | Yes, but nothing else reaches CLI/Desktop-owned sessions |
+| Session identity | The gateway's own stored session id is the route id; `session.create` for new chats, `session.resume` to attach | Sessions exist once, on the box | No |
+| Auth | Tailscale only for the app; the Nitro proxy authenticates to the Dashboard (basic auth) and never exposes that cookie or the API key | Single user, already behind a private tailnet; credentials stay server-side | Yes, add a real login later |
 | Hosting | `nuxt build`, SSR on Node, own port, `tailscale serve` in front; PWA manifest + service worker | Needs a server for the proxy and the key; static-only would expose the key | No (key is the constraint) |
 | Rendering | Markdown split into settled blocks + live tail; `content-visibility: auto` on old messages | Re-parsing the whole message per token is the flicker in every client I rejected | Yes |
 
 ## v1 scope
 
-1. Send a message, stream the answer, stop mid-stream.
-2. Session list from Hermes (`GET /api/sessions`), open/resume, new session.
-3. Markdown + code highlighting, copy button, scroll-to-bottom affordance.
-4. Image attachment in (inline images are supported by `/v1/chat/completions`).
+1. Send a message, stream the answer, stop the turn on the gateway.
+2. Session list from Hermes (`GET /api/sessions`), open/resume any stored session, new session.
+3. Markdown + code highlighting, copy button, scroll-to-bottom affordance, tool rows.
+4. Answer approval and clarify prompts inline.
 5. PWA: installable, standalone window, offline shell, network-first for `/api`.
 
 ## Non-goals v1
@@ -46,57 +46,72 @@ profile switching, artifacts/files browser.
 
 ## Phases
 
-| # | Phase | Deliverable | Est. |
-|---|---|---|---|
-| 0 | Probe | curl evidence for: streaming shape, `X-Hermes-Session-Id` continuity, approval/clarify reachability, session list shape | 2h |
-| 1 | Skeleton | template forked, stripped, `pnpm lint/typecheck` green, dev server up against the gateway | 4h |
-| 2 | Chat | streaming, stop, markdown, code copy | 1d |
-| 3 | Sessions | list, resume, new, titles | 0.5d |
-| 4 | Approvals | tool rows + approval/clarify prompts (see open question 1) | 1d |
-| 5 | PWA + polish | manifest, SW, safe-area, keyboard, scroll anchoring, dark theme | 1d |
+| # | Phase | Deliverable | Est. | State |
+|---|---|---|---|---|
+| 0 | Probe | evidence over `/api/ws` for: streaming event shape, resume of a CLI-created session, approval/clarify reachability, session list shape | 2h | done |
+| 1 | Skeleton | template forked, stripped, `pnpm lint/typecheck` green, dev server up against the gateway | 4h | done |
+| 2 | Chat | streaming, stop, markdown, code copy | 1d | done |
+| 3 | Sessions | list, resume, new, titles | 0.5d | done |
+| 4 | Approvals | tool rows + inline approval/clarify prompts | 1d | done |
+| 5 | PWA + polish | manifest, SW, safe-area, keyboard, scroll anchoring, dark theme | 1d | done |
 
-## Open questions (each has a probe, none has an answer yet)
+## Open questions
 
-1. **Approvals.** `/v1/chat/completions` streams tool progress as text and cannot answer a prompt.
-   The Runs API (`POST /v1/runs`, `GET /v1/runs/{id}/events`, `POST /v1/runs/{id}/approval`,
-   `POST /v1/runs/{id}/clarify`) can. If approvals work over `/v1/runs`, phase 4 switches the
-   transport for approval-requiring turns only; if they do not, approvals are desktop-only and
-   this client is read-only while a run waits.
-2. **Session continuity.** Docs say a Chat Completions request with `X-Hermes-Session-Id` takes
-   history from the session. Probe: two calls, same id, second one asks "what did I just say".
-3. **`@vite-pwa/nuxt` on Nuxt 4.6** — confirm the module's Nuxt 4 support and its release age
-   before adding it (repo rule: 14 days).
-4. **Streaming protocol details** — whether the gateway emits the tool-progress frames as
-   `delta.content` (text) or as unknown chunks the AI SDK transport drops silently. Probe with
-   `curl -N`.
+1. **Tool output size.** Tool results are shown in full up to 20k characters in the expanded row.
+   Long `terminal`/`read_file` results may still be heavy on a phone; measure before capping.
+2. **Attach latency.** A cold attach resumes the session, which rebuilds the agent (~10s here).
+   Options were probed: `lazy`/`defer_history` on `session.resume` made the attach hang on the
+   deployed 0.22.5, so the plain resume stays until a gateway upgrade.
+3. **Model picker.** `model`/`provider` are per-request fields on the API server; over the
+   gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
+   the header only displays the model reported by `session.info`.
 
-## Status (updated on top of bce1b8a)
+## Status (updated on top of 78b7fda)
 
-Phase 0 done. Probes answered: `/v1/chat/completions` streams OpenAI chunks with
-`delta.content`; `X-Hermes-Session-Id` does continue server-side history (verified by
-recalling a codeword two turns later); `/v1/runs` exists and emits typed SSE
-(`message.delta`, `run.completed`), so approvals are reachable there in phase 4.
+The client now speaks Hermes Desktop's canonical JSON-RPC over `/api/ws`, through a Nitro
+WebSocket proxy at `/api/gateway`.
 
-Two findings that changed the implementation:
+What is implemented and verified against the live gateway (Hermes 0.22.5):
 
-1. **The AI SDK OpenAI provider defaults to `/v1/responses`, not `/v1/chat/completions`.**
-   On the responses path the gateway ignores `X-Hermes-Session-Id` and mints its own
-   session id every turn, so transcripts were never found again. `hermes.chat('hermes-agent')`
-   pins the chat-completions path; this is load-bearing, not style.
-2. **`streamText({ headers })` and the provider's own `headers` option did not reach the
-   request.** Session identity is injected by wrapping the provider's `fetch`.
+- `session.create` (new chat, idempotency key) and `session.resume` for stored sessions,
+  including a CLI-created (`source: local`) conversation.
+- `prompt.submit` streaming: `message.start`, `thinking.delta`, `message.delta`
+  (`turn_id`/`segment`/`offset`), `tool.start`, `tool.complete`, `message.complete`,
+  `session.info`, `session.title`.
+- `session.interrupt` as the only Stop. Closing the browser socket detaches; it does not cancel.
+- Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
+  inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
+- Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
+  server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
+  an unconfirmed submit is surfaced as uncertain and never retried automatically.
+- PWA is hand-written: `public/manifest.webmanifest` plus `public/sw.js` (registered in
+  production only; network-first for navigations and `/api`, cache-first for `/_nuxt/` and the
+  icons). No `@vite-pwa/nuxt` dependency.
 
-Phases 1, 1b, 2, 3 and 5 are implemented and verified in a real browser: stream, stop,
-markdown, session list, history reload after a full page load, PWA shell + service worker
-(registered in production builds only). Phase 4 (approvals) is not started.
+Historical: the OpenAI chat-completions transport and its AI SDK proxy are gone. Phase-0
+findings about `/v1/responses` ignoring `X-Hermes-Session-Id` and `streamText({ headers })`
+not reaching the request no longer apply.
 
-### History pagination (current behavior — supersedes the full-history loop below)
+### Session data
+
+- **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
+  pending approvals/questions.
+- **Session list**: REST `GET /api/sessions` (API-server key), broad and cheap.
+- **History**: REST `GET /api/sessions/[id]/messages`, one 100-row page at a time. Visible rows
+  are mapped to user/assistant text plus `reasoning`, and `tool` rows are paired back to the
+  assistant call by unresolved `tool_call_id`.
+- **Vendored transport**: `third_party/hermes/*` is the unmodified MIT TypeScript from
+  NousResearch/hermes-agent at revision `40618183853d47d96d65331bf86241b518837017`
+  (`scripts/vendor-hermes.mjs` re-copies it). The full generated contract is kept so those files
+  need no edits. It is excluded from ESLint and copied verbatim on upgrade.
+
+### History pagination
 
 - `GET /api/sessions/[id]/messages?offset=N` requests exactly one gateway page:
-  `limit=100&offset=N&order=latest`, i.e. the newest 100 raw rows, then drops hidden/tool
-  rows and sorts by row id. It returns `nextOffset` (`offset + 100`) or `null` on a short
-  page, plus `latestId` to exclude post-open turns if newer rows shift offsets.
-  The 500-row clamp is no longer worked around by looping.
+  `limit=100&offset=N&order=latest`, i.e. the newest 100 raw rows, then sorts and maps them by
+  row id. It returns `nextOffset` (`offset + 100`) or `null` on a short page, plus `latestId`
+  to exclude post-open turns if newer rows shift offsets. The old full-history loop over the
+  endpoint's 500-row clamp is gone.
 - The client opens the newest page, then loads older pages on scroll-up (`scrollTop < 160`)
   and through a "Load older messages" button; after a failure the button reads
   "Could not load older messages — retry". Prepending keeps the message being read in place
@@ -109,69 +124,75 @@ markdown, session list, history reload after a full page load, PWA shell + servi
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs two Node built-in tests over `historyPage` (`tests/history.test.ts`):
-  filtering/sorting that keeps `internal_notification` rows, and pagination counting raw
-  rows even when a page contains no visible messages.
+- `pnpm test` runs twelve Node built-in tests: history mapping/pagination
+  (`tests/history.test.ts`) and the gateway transport, reducer, auth and proxy policy
+  (`tests/gateway.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
-exclusions; 928 packages then resolved inside the gate.
+exclusions; 928 packages then resolved inside the gate. The AI SDK runtime packages
+(`@ai-sdk/openai`, `@ai-sdk/vue`) were removed with the OpenAI transport; `ai` stays for the
+`UIMessage` types and part guards (`isTextUIPart`, `isReasoningUIPart`).
 
 ## Running it
 
 ```bash
 pnpm install
 pnpm dev --port 3010        # http://127.0.0.1:3010
-pnpm build && PORT=3020 NUXT_HERMES_BASE_URL=http://127.0.0.1:8642 \
-  NUXT_HERMES_API_SERVER_KEY=... node .output/server/index.mjs
+pnpm build && PORT=3020 node .output/server/index.mjs
 ```
 
-The key is read server-side only (`runtimeConfig.hermesApiServerKey`); `.env` is gitignored
-and `.env.example` carries the two variable names.
+Both credentials are read server-side only. `.env` is gitignored. The server reads five names:
+`NUXT_HERMES_BASE_URL` (API server), `NUXT_HERMES_API_SERVER_KEY`, `NUXT_HERMES_DASHBOARD_URL`
+(Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`) and
+`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`.
+`.env.example` still lists only the API-server pair.
 
 Errors are appended to `.data/logs/app.log` as JSON lines (rotated to `app.log.1` at 2 MB):
-`{"ts","level","source","message","stack","path","method"}`. Sources: `server` (Nitro error hook),
+`ts`, `source`, `message` plus `level`, `status`, `stack`, `path`, `method` where the source
+provides them. Sources: `server` (Nitro error hook),
 `client` (Vue errorHandler, window error, unhandledrejection → `POST /api/log`), `gateway`
-(upstream non-404 failures), `chat` (a turn that failed mid-stream). Override the path with
-`NUXT_LOG_FILE`.
+(upstream non-404 failures). Override the path with `NUXT_LOG_FILE`. The WebSocket proxy never
+logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
 
-## Review round (qa-loop, 4 reviewers + glm validator)
+## Review round (gateway migration)
 
-Findings that survived validation and are now fixed:
+1. **Stop is explicit.** Disconnecting only detaches; the turn keeps running. Stop sends
+   `session.interrupt` and the UI waits for the terminal event instead of assuming the ACK
+   stopped execution. Verified: `sleep 40` cut short.
+2. **Unconfirmed submits are never retried.** After a lost acknowledgement the prompt may have
+   run, so the composer keeps the text in `sessionStorage` and the page says the outcome is
+   unknown. No `submission_id` is sent, because the deployed 0.22.5 rejects it as extra input.
+3. **Replay cannot double-apply deltas.** `message.delta` carries `turn_id`/`segment`/`offset`;
+   the reducer appends only the unseen suffix of a segment, and a gap is surfaced instead of
+   silently dropping text.
+4. **Tool ids are scoped to their turn.** Provider call ids repeat (`call_0`), so a completion
+   only updates the running part inside the current live message.
+5. **An unfinished tool is not success.** `message.complete` seals still-running tool rows as
+   `interrupted` or `unavailable`, never as completed without a result.
+6. **The proxy is not an open tunnel.** Only whitelisted methods reach the gateway, every
+   params shape is a strict schema (no `profile` override), the browser must send a matching
+   `Origin`, the Host allowlist still applies, payloads and per-IP connect/submit rates are
+   capped, and a JSON-RPC response is forwarded only when it answers a server request the
+   browser was actually given.
+7. **Credentials stay server-side.** Login cookie and ticket live in the Nitro process; the
+   browser only ever sees `/api/gateway`.
 
-1. **Stop was cosmetic.** `streamText` had no `abortSignal`, so closing the browser socket left
-   the run alive on the gateway and the "stopped" answer reappeared in full on reload. Now an
-   `AbortController` is bound to `event.node.res` close and passed to `streamText`. Verified:
-   a 60-number answer cut at 30 and persisted truncated; a normal turn still completes.
-2. **History silently truncated at 500 rows** (historical — **superseded** by the pagination
-   section above). The original fix had `messages.get.ts` walk `offset` until a short page
-   arrived and order by row id; a 636-row session then returned 61 usable messages instead of
-   46. That full-history loop is gone: the endpoint now reads one latest-first 100-row page
-   and returns `nextOffset`.
-3. **`last_activity_at` does not exist** — the gateway returns `last_active`, so the sidebar
-   ordered by creation time. Fixed, and the interface now says which field is real.
-4. **Every failure read "An error occurred."** — the AI SDK default `onError`. Now mapped to the
-   real message and logged server-side.
-5. **A failed history fetch rendered as "New conversation"**, and a failed session list as
-   "No sessions yet". Both now surface an error with a retry.
-6. **Machine rows leaked into the transcript**: `hidden` and `async_delegation_complete` rows are
-   dropped (but `internal_notification` is kept — real user prompts carry it).
-7. Guards: Host allowlist (`NUXT_ALLOWED_HOSTS`, empty = any), 2 MB body cap and 20 requests/min
-   on `/api/chat`, session ids restricted to `^[A-Za-z0-9_-]{1,128}$`, standard security headers.
-   Upstream URLs no longer travel to the browser in error payloads.
-8. Service worker no longer precaches `/` (it embedded session titles in Cache Storage); the shell
-   is cached on first navigation instead. Template residue removed (`striptags`, `date-fns`,
-   `motion-v`, `@vueuse/core`, dead vite/nitro flags).
-
-Rejected by the validator: duplicate `theme-color`/`viewport` metas (Unhead dedupes; SSR output has
-one of each). Deferred: `display_kind` tool rows and approvals (phase 4). Two Node built-in
-history tests now exist (`pnpm test`); the reviewers' other listed tests are not written.
+Historical (superseded by the gateway transport): the OpenAI `streamText` abort-signal fix and
+the AI SDK `onError` mapping. Still true: the session list sorted by `last_active`, hidden
+machine rows are dropped, failures render with a retry, the sw no longer precaches `/`.
 
 ## Observed, not fixed
 
-`.data/logs/app.log` contains two `chat` schema-validation errors from one `web_search` turn:
-Hermes emits non-OpenAI progress payloads (`{"tool":"web_search","label":…,"status":"running"}`
-and `{"tool":"web_search","toolCallId":…,"status":"completed"}`) that the AI SDK OpenAI chunk
-schema rejects because neither `choices` nor `error` is present. Not fixed.
+- A page boundary can split a tool call from its result: the result is then rendered as its own
+  row and the call row stays `unavailable` (a result row whose `tool_call_id` has no matching
+  call row on the same page). Worth revisiting if it bites.
+- Long transcripts are not virtualized: every loaded 100-row page stays in the DOM. The
+  `content-visibility: auto` idea from the Rendering decision is not implemented.
+- A cold attach rebuilds the agent (about 10 s here); the composer stays disabled with a
+  "Connecting to gateway…" banner until `session.resume` returns.
 
-Reference: <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>
+References:
+- <https://hermes-agent.nousresearch.com/docs/developer-guide/gateway-local-sessions>
+- <https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration>
+- <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>

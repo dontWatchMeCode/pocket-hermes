@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart, type UIMessage } from 'ai'
+import { isReasoningUIPart, isTextUIPart } from 'ai'
+import type { ChatMessage } from '~~/shared/chat'
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
 
-defineProps<{ message: UIMessage }>()
+defineProps<{ message: ChatMessage }>()
 </script>
 
 <template>
@@ -16,12 +17,7 @@ defineProps<{ message: UIMessage }>()
       <ChatComark :value="part.text" :streaming="isPartStreaming(part)" />
     </UChatReasoning>
 
-    <UChatTool
-      v-else-if="isToolUIPart(part)"
-      :text="getToolName(part)"
-      :streaming="isPartStreaming(part)"
-      chevron="leading"
-    />
+    <ChatToolActivity v-else-if="part.type === 'data-tool'" :tool="part.data" />
 
     <template v-else-if="isTextUIPart(part)">
       <ChatComark

@@ -31,6 +31,7 @@ export default defineNuxtConfig({
 
   // Server-side only: the gateway key must never reach the client bundle.
   runtimeConfig: {
+    hermesDashboardUrl: 'http://127.0.0.1:9119',
     hermesBaseUrl: 'http://127.0.0.1:8642',
     hermesApiServerKey: '',
     // Comma-separated Host allowlist. Empty = accept any Host (tailnet-only deploy).
@@ -51,9 +52,36 @@ export default defineNuxtConfig({
 
   compatibilityDate: '2026-06-30',
 
+  nitro: {
+    experimental: { websocket: true }
+  },
+
   vite: {
+    // Pre-bundle what the chat renderer imports on first paint. Without this Vite
+    // discovers them mid-session and hard-reloads the page, which aborts an in-flight
+    // gateway connection.
     optimizeDeps: {
-      include: []
+      include: [
+        'ai',
+        '@shikijs/langs/c',
+        '@shikijs/langs/cpp',
+        '@shikijs/langs/css',
+        '@shikijs/langs/diff',
+        '@shikijs/langs/dockerfile',
+        '@shikijs/langs/go',
+        '@shikijs/langs/graphql',
+        '@shikijs/langs/html',
+        '@shikijs/langs/java',
+        '@shikijs/langs/kotlin',
+        '@shikijs/langs/php',
+        '@shikijs/langs/python',
+        '@shikijs/langs/ruby',
+        '@shikijs/langs/rust',
+        '@shikijs/langs/sql',
+        '@shikijs/langs/swift',
+        '@shikijs/langs/toml',
+        '@shikijs/langs/xml'
+      ]
     }
   },
 
