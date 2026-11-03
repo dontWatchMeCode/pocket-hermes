@@ -1,8 +1,11 @@
 import { z } from 'zod'
 
-const session = z.string().regex(/^[\w.:-]{1,200}$/)
+import { SESSION_ID } from './session-id.ts'
+
+const session = z.string().regex(SESSION_ID)
 const ref = { session_id: session }
-const methods = {
+/** Allowlisted methods, with the ones that change state on the box marked alongside. */
+export const gatewayMethods = {
   'client.capabilities': z.object({ server_requests: z.literal(true) }).strict(),
   'gateway.ping': z.object({}).strict(),
   'session.create': z.object({
@@ -27,6 +30,10 @@ const methods = {
   }).strict()
 } as const
 
+// Read-only answers these instead of forwarding them; keep it beside the allowlist so a new
+// state-changing method cannot be added without a decision.
+export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock'] as const
+
 const envelope = z.object({
   jsonrpc: z.literal('2.0'),
   id: z.union([z.string().min(1).max(200), z.number().int()]),
@@ -36,7 +43,7 @@ const envelope = z.object({
 
 export function gatewayRequest(value: unknown) {
   const frame = envelope.parse(value)
-  if (!Object.hasOwn(methods, frame.method)) throw new Error('Unsupported gateway method')
-  const schema = methods[frame.method as keyof typeof methods]
+  if (!Object.hasOwn(gatewayMethods, frame.method)) throw new Error('Unsupported gateway method')
+  const schema = gatewayMethods[frame.method as keyof typeof gatewayMethods]
   return { ...frame, params: schema.parse(frame.params) }
 }

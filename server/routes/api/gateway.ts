@@ -1,11 +1,11 @@
 import { gatewayAuthenticator } from '../../utils/gateway-auth'
-import { gatewayRequest } from '../../utils/gateway-policy'
+import { gatewayRequest, MUTATION_METHODS } from '../../utils/gateway-policy'
 import { originAllowed } from '../../utils/host'
 import { requestAllowed } from '../../utils/request-limit'
 import { isReadOnly } from '../../utils/readonly'
 
 // Methods that change state on the box. Read-only mode answers them without forwarding.
-const MUTATIONS = new Set(['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock'])
+const MUTATIONS = new Set<string>(MUTATION_METHODS)
 
 let authenticate: ReturnType<typeof gatewayAuthenticator> | undefined
 const connections = new Map<string, {
@@ -16,6 +16,10 @@ const connections = new Map<string, {
   requests: Set<string>
 }>()
 const MAX_BYTES = 2_000_000
+
+function refuse(peer: { send: (data: string) => void }, id: string | number, message: string) {
+  peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message } }))
+}
 
 export default defineWebSocketHandler({
   upgrade(request) {
@@ -58,9 +62,11 @@ export default defineWebSocketHandler({
             const dropped = JSON.parse(event.data)
             if (!dropped.method) id = dropped.id
           } catch { /* not parseable; nothing to settle */ }
-          peer.send(JSON.stringify(typeof id === 'string' || typeof id === 'number'
-            ? { jsonrpc: '2.0', id, error: { code: -32000, message: 'Gateway response exceeded the relay limit' } }
-            : { jsonrpc: '2.0', method: 'event', params: { type: 'error', session_id: null, payload: { message: 'A gateway frame was too large to relay.' } } }))
+          if (typeof id === 'string' || typeof id === 'number') {
+            peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Gateway response exceeded the relay limit' } }))
+          } else {
+            peer.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'error', session_id: null, payload: { message: 'A gateway frame was too large to relay.' } } }))
+          }
           return
         }
         // Remember server-request ownership; arbitrary client responses cannot become RPCs.
@@ -123,12 +129,16 @@ export default defineWebSocketHandler({
       try {
         if (typeof value.method === 'string' && MUTATIONS.has(value.method) && isReadOnly()) {
           const id = value.id
-          if (typeof id === 'string' || typeof id === 'number') {
-            peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message: 'Read-only mode: the gateway is not writable' } }))
-          }
+          if (typeof id === 'string' || typeof id === 'number') refuse(peer, id, 'Read-only mode: the gateway is not writable')
           return
         }
         if (!value.method) {
+          if (isReadOnly()) {
+            // Answers (approvals included) are mutations: a viewer may watch, never decide.
+            const id = value.id
+            if (typeof id === 'string' || typeof id === 'number') refuse(peer, id, 'Read-only mode: answers are disabled')
+            return
+          }
           if (value.jsonrpc !== '2.0' || typeof value.id !== 'string' || !connection.requests.delete(value.id)
             || Object.keys(value).some(key => !['jsonrpc', 'id', 'result', 'error'].includes(key))
             || (!('result' in value) && !('error' in value))) throw new Error('Unknown server request')
@@ -141,9 +151,7 @@ export default defineWebSocketHandler({
       } catch {
         // A refusal is an answer, not a reason to drop the live event stream.
         const id = value.id
-        if (typeof id === 'string' || typeof id === 'number') {
-          peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Request refused by the proxy' } }))
-        }
+        if (typeof id === 'string' || typeof id === 'number') refuse(peer, id, 'Request refused by the proxy')
         return
       }
       await connection.ready
