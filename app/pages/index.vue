@@ -3,7 +3,7 @@ import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnection'
 
 const input = ref('')
-const pending = useState<string>('pendingPrompt', () => '')
+const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const creating = ref(false)
 const error = ref('')
 let requestId: string | undefined
@@ -20,7 +20,7 @@ async function submit() {
       source: 'gui', close_on_disconnect: false, idempotency_key: requestId
     })
     if (!result.stored_session_id) throw new Error('Gateway returned no stored session id')
-    pending.value = text
+    pending.value = { id: result.stored_session_id, text }
     await refreshNuxtData('sessions')
     await navigateTo(`/chat/${result.stored_session_id}`)
   } catch {

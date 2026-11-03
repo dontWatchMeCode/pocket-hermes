@@ -35,7 +35,3 @@ export function prefetchChat(id: string) {
   if (!pages.has(id) && !inflight.has(id)) void fetchHistory(id).catch(() => undefined)
   if (import.meta.client) void preloadRouteComponents(`/chat/${id}`).catch(() => undefined)
 }
-
-export function forgetHistory(id: string) {
-  pages.delete(id)
-}

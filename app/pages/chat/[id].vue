@@ -8,7 +8,7 @@ import { setSessionActivity } from '~/composables/useActiveSessions'
 const route = useRoute()
 const id = route.params.id as string
 const mock = computed(() => route.query.mock === '1')
-const pending = useState<string>('pendingPrompt', () => '')
+const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const input = ref('')
 const viewport = ref<HTMLElement>()
 const transcript = ref<HTMLElement>()
@@ -20,7 +20,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, connected, attached, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
@@ -72,7 +72,7 @@ const hasContent = computed(() =>
 
 // One loading state on first open: history fetch and gateway attach run together and both
 // end in the same spinner, instead of stacking two status lines above the composer.
-const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !connected.value))
+const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !attached.value))
 
 watch([historyStatus, data, mounted, initialising], () => {
   if (mock.value) return
@@ -159,15 +159,23 @@ function submit() {
     }
     return
   }
-  if (!connected.value) return
-  void sendMessage({ text })
+  if (!attached.value) {
+    input.value = text
+    return
+  }
+  void sendMessage({ text }).then((sent) => {
+    // Never lose typed text to a refusal (still attaching, busy, unconfirmed).
+    if (!sent) input.value = text
+  })
 }
 
-watch(connected, (ready) => {
-  if (!ready || !pending.value) return
-  const text = pending.value
-  pending.value = ''
-  void sendMessage({ text })
+watch(attached, (ready) => {
+  const draft = pending.value
+  if (!ready || draft.id !== id || !draft.text) return
+  pending.value = { id: null, text: '' }
+  void sendMessage({ text: draft.text }).then((sent) => {
+    if (!sent) input.value = draft.text
+  })
 })
 
 onMounted(() => {
@@ -187,8 +195,10 @@ onMounted(() => {
 })
 
 watch(mock, (value) => {
-  historyReady.value = value ? true : historyReady.value
-  if (!value) setSessionActivity(id, 'idle')
+  // The query changes on the same component instance: leaving the mock needs a fresh
+  // measure-and-scroll cycle, otherwise the real transcript opens at the top.
+  historyReady.value = value
+  if (!value) setSessionActivity(id, null)
 })
 
 // The mock transcript paints synchronously; nothing to measure under a spinner.
@@ -287,7 +297,7 @@ watch(hasContent, (value) => {
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
         :controls="viewControls"
-        :disabled="mock ? false : !connected"
+        :disabled="mock ? false : !attached"
         @approve="onApprove"
         @answer="onAnswer"
       />
@@ -338,7 +348,7 @@ watch(hasContent, (value) => {
     <ChatComposer
       v-model="input"
       :status="viewStatus"
-      :disabled="mock ? false : (!connected || historyPending)"
+      :disabled="mock ? false : (!attached || historyPending)"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
     />

@@ -156,7 +156,7 @@ function stateLabel(state: string) {
           class="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity hover:bg-white/10 hover:text-white focus-visible:opacity-100"
           :class="section.pinned
             ? 'text-(--ui-primary)'
-            : 'text-neutral-500 opacity-0 group-hover:opacity-100'"
+            : 'text-neutral-500 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
           :aria-label="section.pinned ? 'Unpin chat' : 'Pin chat'"
           :title="section.pinned ? 'Unpin chat' : 'Pin chat'"
           @click.stop="togglePin(session.id)"

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JsonRpcRequestChannel } from '../third_party/hermes/json-rpc-channel.ts'
 import { gatewayAuthenticator } from '../server/utils/gateway-auth.ts'
-import { gatewayOriginAllowed, gatewayRequest } from '../server/utils/gateway-policy.ts'
+import { gatewayRequest } from '../server/utils/gateway-policy.ts'
+import { hostAllowed, originAllowed } from '../server/utils/host.ts'
 import { applyGatewayEvent, transcriptState } from '../shared/gateway-transcript.ts'
 
 test('Desktop channel advertises interactive requests and correlates RPC replies', async () => {
@@ -43,14 +44,18 @@ test('Desktop channel rejects outstanding calls on detach instead of resubmittin
 })
 
 test('gateway proxy enforces same-origin, expected host and a closed RPC surface', () => {
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'localhost:3010', origin: 'http://localhost:3010' }), ''), true)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: '127.0.0.1:3010', origin: 'http://127.0.0.1:3010' }), ''), true)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test', origin: 'https://pwa.test' }), ''), false)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test', origin: 'https://pwa.test' }), 'pwa.test'), true)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test:8443', origin: 'https://pwa.test:8443' }), 'pwa.test:8443'), true)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test:8443', origin: 'https://pwa.test:8443' }), 'other.test'), false)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test', origin: 'https://attacker.test' }), 'pwa.test pwa.test'), false)
-  assert.equal(gatewayOriginAllowed(new Headers({ host: 'pwa.test' }), ''), false)
+  assert.equal(originAllowed(new Headers({ host: 'localhost:3010', origin: 'http://localhost:3010' }), ''), true)
+  assert.equal(originAllowed(new Headers({ host: '127.0.0.1:3010', origin: 'http://127.0.0.1:3010' }), ''), true)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test', origin: 'https://pwa.test' }), ''), false)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test', origin: 'https://pwa.test' }), 'pwa.test'), true)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test:8443', origin: 'https://pwa.test:8443' }), 'pwa.test:8443'), true)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test:8443', origin: 'https://pwa.test:8443' }), 'other.test'), false)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test', origin: 'https://attacker.test' }), 'pwa.test'), false)
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test' }), ''), false)
+  // The HTTP guard and the upgrade share one rule, so a listed host means the same thing.
+  assert.equal(hostAllowed(new Headers({ host: 'pwa.test:8443' }), 'pwa.test'), true)
+  assert.equal(hostAllowed(new Headers({ host: 'pwa.test:8443' }), ''), false)
+  assert.equal(hostAllowed(new Headers({ host: 'localhost:3010' }), ''), true)
   const frame = { jsonrpc: '2.0', id: '1', method: 'prompt.submit', params: { session_id: 'runtime', text: 'hello' } }
   assert.equal(gatewayRequest(frame).method, 'prompt.submit')
   assert.throws(() => gatewayRequest({ ...frame, method: 'shell.exec' }))

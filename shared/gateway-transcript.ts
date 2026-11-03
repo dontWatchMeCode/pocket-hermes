@@ -8,45 +8,67 @@ export interface TranscriptState {
   error: string
   sequence: number
   segment: number
+  /** Index in the active message where the current segment's parts begin. */
+  segmentStart: number
   sealed: boolean
 }
 
 export function transcriptState(messages: ChatMessage[] = []): TranscriptState {
-  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, sealed: false }
+  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, segmentStart: 0, sealed: false }
 }
 
 /** Presentation reducer; request correlation, heartbeat and replay belong to Desktop's client. */
 export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): TranscriptState {
-  const next = { ...state, messages: state.messages.map(message => ({ ...message, parts: [...message.parts] })) }
+  // Copy only what changes: the transcript can be thousands of parts long, and this runs
+  // once per streamed token.
+  const next: TranscriptState = { ...state, messages: [...state.messages] }
   const payload = (event.payload ?? {}) as Record<string, unknown>
   function assistant() {
     let message = next.messages.find(message => message.id === next.activeId)
     if (!message) {
       next.activeId = `live-${event.session_id}-${++next.sequence}`
       message = { id: next.activeId, role: 'assistant', parts: [] }
-      next.messages.push(message)
+      next.messages = [...next.messages, message]
       next.sealed = false
       next.segment = 0
+      next.segmentStart = 0
+      return message
+    }
+    // Give the touched message a fresh parts array, leaving the rest referentially stable.
+    const index = next.messages.indexOf(message)
+    if (message.parts === state.messages[index]?.parts) {
+      message = { ...message, parts: [...message.parts] }
+      next.messages[index] = message
     }
     return message
   }
   function text(type: 'text' | 'reasoning', value: string, offset?: number, segment?: number) {
     if (!value) return
     const message = assistant()
+    if (segment !== undefined && segment !== next.segment) {
+      next.segment = segment
+      next.segmentStart = message.parts.length
+      next.sealed = false
+    }
     const last = message.parts.at(-1)
-    const sameSegment = segment === undefined || segment === next.segment
-    if (!next.sealed && sameSegment && last?.type === type) {
-      // Hermes offsets are UTF-16, matching JavaScript string indices.
-      if (offset !== undefined && offset > last.text.length) {
-        next.error = 'A stream segment was missed. Reconnect to refresh the conversation.'
+    if (!next.sealed && last?.type === type) {
+      // Hermes offsets count UTF-16 units of the segment already sent, and a tool row does
+      // not start a new segment: measure against every text part of this segment.
+      let sent = 0
+      for (let index = next.segmentStart; index < message.parts.length; index++) {
+        const part = message.parts[index]
+        if (part?.type === type) sent += part.text.length
+      }
+      if (offset !== undefined && offset > sent) {
+        next.error = 'A stream segment was missed. Reload to refresh the conversation.'
         return
       }
-      const delta = offset === undefined ? value : value.slice(Math.max(0, last.text.length - offset))
-      message.parts[message.parts.length - 1] = { ...last, text: last.text + delta }
+      const chunk = offset === undefined ? value : value.slice(Math.max(0, sent - offset))
+      if (chunk) message.parts[message.parts.length - 1] = { ...last, text: last.text + chunk }
     } else {
-      message.parts.push({ type, text: value, state: 'streaming' })
+      // The value is the whole segment when no offset was given (resume snapshot).
+      message.parts.push({ type, text: offset === undefined ? value : value.slice(Math.max(0, 0 - offset)), state: 'streaming' })
     }
-    if (segment !== undefined) next.segment = segment
     next.sealed = false
   }
   switch (event.type) {
@@ -90,6 +112,8 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       const part = { type: 'data-tool' as const, id: callId, data: tool }
       if (index < 0) message.parts.push(part)
       else message.parts[index] = part
+      // A tool row seals the open text so the next delta starts its own part, but it does
+      // not advance the segment number.
       next.sealed = true
       next.status = 'streaming'
       break
@@ -102,16 +126,19 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = { type: 'text', text: payload.text, state: 'done' }
         else message.parts.push({ type: 'text', text: payload.text, state: 'done' })
       }
-      for (const current of next.messages) {
-        current.parts = current.parts.map((part) => {
+      for (let index = 0; index < next.messages.length; index++) {
+        const current = next.messages[index]!
+        const closed = current.parts.map((part) => {
           if (part.type === 'data-tool' && part.data.state === 'running') {
-            return { ...part, data: { ...part.data, state: payload.status === 'interrupted' ? 'interrupted' : 'unavailable' } }
+            return { ...part, data: { ...part.data, state: payload.status === 'interrupted' ? 'interrupted' : 'unavailable' } as ToolActivity }
           }
-          return part.type === 'text' || part.type === 'reasoning' ? { ...part, state: 'done' } : part
+          return part.type === 'text' || part.type === 'reasoning' ? { ...part, state: 'done' as const } : part
         })
+        next.messages[index] = closed === current.parts ? current : { ...current, parts: closed }
       }
       next.status = payload.status === 'error' ? 'error' : 'ready'
-      next.error = typeof payload.error === 'string' ? payload.error : ''
+      // Keep a gap warning raised during the turn; only a real failure message replaces it.
+      if (typeof payload.error === 'string' && payload.error) next.error = payload.error
       next.activeId = null
       break
     }

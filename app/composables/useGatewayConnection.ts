@@ -1,7 +1,7 @@
 import type { GatewayEvent } from '~~/third_party/hermes/gateway-events'
 import type { ServerRequest, ServerRequestHandler } from '~~/third_party/hermes/json-rpc-channel'
 import { JsonRpcGatewayClient } from '~~/third_party/hermes/json-rpc-gateway'
-import { reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
+import { isStableOpen, reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
 import { openGateway } from '~/utils/gateway'
 
 export interface GatewaySubscriber {
@@ -17,6 +17,7 @@ let client: JsonRpcGatewayClient | undefined
 let opening: Promise<JsonRpcGatewayClient> | undefined
 let live = false
 let attempts = 0
+let openedAt: number | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 
 function fanout(state: 'connected' | 'disconnected') {
@@ -37,6 +38,10 @@ function ensureClient(): JsonRpcGatewayClient {
   client.onState((state) => {
     if (state !== 'closed' && state !== 'error') return
     live = false
+    // A socket that opened and died immediately must not reset the backoff ladder,
+    // or a proxy that closes right after the handshake becomes a redial storm.
+    if (openedAt !== null && !isStableOpen(openedAt)) attempts = Math.max(attempts, 1)
+    openedAt = null
     fanout('disconnected')
     scheduleReconnect()
   })
@@ -59,7 +64,9 @@ export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
   opening = openGateway(current)
     .then(() => {
       live = true
-      attempts = 0
+      openedAt = Date.now()
+      if (isStableOpen(openedAt)) attempts = 0
+      else attempts = Math.min(attempts, 1)
       fanout('connected')
       return current
     })
@@ -75,6 +82,7 @@ export async function gatewayRequest<T>(method: string, params: Record<string, u
 /** Drop the current socket so `ensureGateway()` dials a fresh one. */
 export function invalidateGateway(message = 'Reconnect requested') {
   live = false
+  openedAt = null
   client?.invalidate(message)
 }
 
@@ -88,4 +96,8 @@ export function subscribeGateway(subscriber: GatewaySubscriber): () => void {
 
 export function gatewayConnected(): boolean {
   return live
+}
+
+export function gatewayReconnecting(): boolean {
+  return reconnectTimer !== undefined || opening !== undefined
 }

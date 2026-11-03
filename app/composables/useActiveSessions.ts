@@ -1,17 +1,18 @@
 import type { LiveSessionStatus, SessionActiveListResult } from '~~/third_party/hermes/gateway-contract.generated'
-import { gatewayRequest } from './useGatewayConnection'
+import { mergeActivity as merge, withActivity } from '~~/shared/activity'
+import { gatewayConnected, gatewayReconnecting, gatewayRequest } from './useGatewayConnection'
 
 const POLL_MS = 2500
 
-// Status of the session this tab is attached to, written straight from its event stream.
-// The poll below covers everything else; this keeps short phases (thinking, a quick turn)
-// from waiting for the next tick.
+// Status of the session this tab is attached to, written straight from its event stream
+// and dropped again on unmount so it never outlives the page that knew about it.
 const local = ref<Record<string, LiveSessionStatus>>({})
 
-export function setSessionActivity(id: string, status: LiveSessionStatus) {
-  if (local.value[id] === status) return
-  local.value = { ...local.value, [id]: status }
+export function setSessionActivity(id: string, status: LiveSessionStatus | null) {
+  local.value = withActivity(local.value, id, status)
 }
+
+export const mergeActivity = merge
 
 /**
  * Which live sessions are busy. The sidebar only knows sessions by their stored id, so the
@@ -19,13 +20,18 @@ export function setSessionActivity(id: string, status: LiveSessionStatus) {
  * the session this client is attached to, not for every chat on the box.
  */
 export function useActiveSessions() {
+  const route = useRoute()
   const polled = ref<Record<string, LiveSessionStatus>>({})
-  const statuses = computed(() => ({ ...polled.value, ...local.value }))
+  const statuses = computed(() => mergeActivity(polled.value, local.value))
   let timer: ReturnType<typeof setInterval> | undefined
   let refreshing = false
 
   async function refresh() {
-    if (refreshing) return
+    // The socket owner handles dialing and backoff: poll the first time, then stay out of
+    // the way while a reconnect is already scheduled.
+    // The mock transcript promises that nothing leaves the page.
+    if (refreshing || route.query.mock === '1') return
+    if (!gatewayConnected() && gatewayReconnecting()) return
     refreshing = true
     try {
       const result = await gatewayRequest<SessionActiveListResult>('session.active_list', {})

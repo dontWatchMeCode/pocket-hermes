@@ -1,5 +1,6 @@
 import { gatewayAuthenticator } from '../../utils/gateway-auth'
-import { gatewayOriginAllowed, gatewayRequest } from '../../utils/gateway-policy'
+import { gatewayRequest } from '../../utils/gateway-policy'
+import { originAllowed } from '../../utils/host'
 import { requestAllowed } from '../../utils/request-limit'
 
 let authenticate: ReturnType<typeof gatewayAuthenticator> | undefined
@@ -14,7 +15,7 @@ const MAX_BYTES = 2_000_000
 
 export default defineWebSocketHandler({
   upgrade(request) {
-    if (!gatewayOriginAllowed(request.headers, String(useRuntimeConfig().allowedHosts ?? ''))) {
+    if (!originAllowed(request.headers, String(useRuntimeConfig().allowedHosts ?? ''))) {
       return new Response('Forbidden', { status: 403 })
     }
   },
@@ -43,10 +44,21 @@ export default defineWebSocketHandler({
       connection.upstream = upstream
       upstream.addEventListener('message', (event) => {
         if (connection.closed || typeof event.data !== 'string') return
+        // A tool result can legitimately be large; the phone does not need more than this
+        // in one frame, and buffering unbounded frames in Nitro is worse than dropping one.
+        if (event.data.length > MAX_BYTES) {
+          peer.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: {
+            type: 'error', session_id: null, payload: { message: 'A gateway frame was too large to relay.' }
+          } }))
+          return
+        }
         // Remember server-request ownership; arbitrary client responses cannot become RPCs.
         try {
           const frame = JSON.parse(event.data)
-          if (typeof frame.id === 'string' && frame.method && frame.method !== 'event') connection.requests.add(frame.id)
+          if (typeof frame.id === 'string' && frame.method && frame.method !== 'event') {
+            connection.requests.add(frame.id)
+            while (connection.requests.size > 512) connection.requests.delete(connection.requests.values().next().value!)
+          }
           for (const entry of frame.result?.open_requests ?? []) {
             if (typeof entry.id === 'string') connection.requests.add(entry.id)
           }
@@ -78,35 +90,51 @@ export default defineWebSocketHandler({
   async message(peer, message) {
     const connection = connections.get(peer.id)
     if (!connection || connection.closed) return
-    if (message.uint8Array().byteLength > MAX_BYTES || ++connection.queued > 32) {
-      peer.close(1009, 'Too much gateway data')
-      return
-    }
-    let value: Record<string, unknown>
+    connection.queued++
     try {
-      value = JSON.parse(message.text())
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid frame')
-      if (!value.method) {
-        if (value.jsonrpc !== '2.0' || typeof value.id !== 'string' || !connection.requests.delete(value.id)
-          || Object.keys(value).some(key => !['jsonrpc', 'id', 'result', 'error'].includes(key))
-          || (!('result' in value) && !('error' in value))) throw new Error('Unknown server request')
-      } else {
-        value = gatewayRequest(value)
-        if (value.method === 'prompt.submit' || value.method === 'session.create') {
-          if (!requestAllowed(`gateway-submit:${peer.remoteAddress ?? 'local'}`, 20)) throw new Error('Too many submissions')
-        }
+      if (message.uint8Array().byteLength > MAX_BYTES || connection.queued > 32) {
+        peer.close(1009, 'Too much gateway data')
+        return
       }
-    } catch {
-      peer.close(1008, 'Invalid or unsupported gateway request')
-      return
-    }
-    try {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(message.text())
+      } catch {
+        peer.close(1008, 'Malformed gateway frame')
+        return
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        peer.close(1008, 'Malformed gateway frame')
+        return
+      }
+      let value = parsed as Record<string, unknown>
+      try {
+        if (!value.method) {
+          if (value.jsonrpc !== '2.0' || typeof value.id !== 'string' || !connection.requests.delete(value.id)
+            || Object.keys(value).some(key => !['jsonrpc', 'id', 'result', 'error'].includes(key))
+            || (!('result' in value) && !('error' in value))) throw new Error('Unknown server request')
+        } else {
+          value = gatewayRequest(value)
+          if (value.method === 'prompt.submit' || value.method === 'session.create') {
+            if (!requestAllowed(`gateway-submit:${peer.remoteAddress ?? 'local'}`, 20)) throw new Error('Too many submissions')
+          }
+        }
+      } catch {
+        // A refusal is an answer, not a reason to drop the live event stream.
+        const id = value.id
+        if (typeof id === 'string' || typeof id === 'number') {
+          peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Request refused by the proxy' } }))
+        }
+        return
+      }
       await connection.ready
       if (!connection.closed && connection.upstream?.readyState === WebSocket.OPEN) {
         if (connection.upstream.bufferedAmount > MAX_BYTES) peer.close(1009, 'Gateway is too slow')
         else connection.upstream.send(JSON.stringify(value))
       }
-    } finally { connection.queued-- }
+    } finally {
+      connection.queued--
+    }
   },
   close(peer) {
     const connection = connections.get(peer.id)
