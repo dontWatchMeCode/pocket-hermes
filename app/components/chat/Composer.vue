@@ -1,6 +1,6 @@
 <script setup lang="ts">
 const modelValue = defineModel<string>({ default: '' })
-const props = defineProps<{ status: 'ready' | 'submitted' | 'streaming' | 'error', placeholder?: string }>()
+const props = defineProps<{ status: 'ready' | 'submitted' | 'streaming' | 'error', placeholder?: string, disabled?: boolean }>()
 const emit = defineEmits<{ submit: [], stop: [] }>()
 
 const textarea = ref<HTMLTextAreaElement | null>(null)
@@ -23,7 +23,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 function send() {
-  if (!modelValue.value.trim() || busy.value) return
+  if (!modelValue.value.trim() || busy.value || props.disabled) return
   emit('submit')
 }
 
@@ -45,6 +45,7 @@ onMounted(() => {
         ref="textarea"
         v-model="modelValue"
         rows="1"
+        :disabled="disabled"
         :placeholder="placeholder ?? 'Message Hermes…'"
         class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
         data-testid="composer-input"
@@ -70,7 +71,7 @@ onMounted(() => {
         size="sm"
         aria-label="Send"
         class="mb-0.5 rounded-full disabled:opacity-40"
-        :disabled="!modelValue.trim()"
+        :disabled="disabled || !modelValue.trim()"
       />
     </div>
   </form>

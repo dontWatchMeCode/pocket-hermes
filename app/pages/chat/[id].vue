@@ -7,7 +7,7 @@ const id = route.params.id as string
 const pending = useState<string>('pendingPrompt', () => '')
 const input = ref('')
 
-const { data, error: historyError } = await useFetch<{ id: string, messages: UIMessage[] }>(
+const { data, pending: historyPending, error: historyError } = useLazyFetch<{ id: string, messages: UIMessage[] }>(
   `/api/sessions/${id}/messages`,
   { key: `messages-${id}`, default: () => ({ id, messages: [] }) }
 )
@@ -23,6 +23,13 @@ const { messages, status, error, sendMessage, stop } = useChat({
     void refreshNuxtData('sessions')
   }
 })
+
+// useLazyFetch resolves after first paint; adopt the transcript once it lands.
+watch([historyPending, data], () => {
+  if (historyPending.value || messages.value.length) return
+  const loaded = data.value?.messages ?? []
+  if (loaded.length) messages.value = loaded
+}, { immediate: true })
 
 const hasContent = computed(() =>
   messages.value.some(message => message.parts?.some(part => part.type === 'text' && part.text?.trim()))
@@ -60,7 +67,16 @@ onMounted(() => {
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
         <div
-          v-if="historyError"
+          v-if="historyPending"
+          class="flex items-center justify-center gap-2 py-16 text-sm text-neutral-400"
+          aria-live="polite"
+        >
+          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+          Loading conversation…
+        </div>
+
+        <div
+          v-else-if="historyError"
           class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
         >
           Could not load this conversation's history — the gateway did not answer.
