@@ -1,7 +1,8 @@
 import type { GatewayEvent } from '~~/third_party/hermes/gateway-events'
 import type { ServerRequest, ServerRequestHandler } from '~~/third_party/hermes/json-rpc-channel'
 import { JsonRpcGatewayClient } from '~~/third_party/hermes/json-rpc-gateway'
-import { isStableOpen, reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
+import { RECONNECT_STABLE_OPEN_MS, reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
+import { nextAttemptCount } from '~~/shared/reconnect'
 import { openGateway } from '~/utils/gateway'
 
 export interface GatewaySubscriber {
@@ -41,7 +42,7 @@ function ensureClient(): JsonRpcGatewayClient {
     // All ladder accounting happens here: a socket that had been up long enough resets it,
     // a socket that died right after the handshake still climbs, so an accept-then-close
     // proxy cannot turn into a redial storm.
-    attempts = openedAt !== null && isStableOpen(openedAt) ? 0 : attempts + 1
+    attempts = nextAttemptCount(attempts, openedAt, Date.now(), RECONNECT_STABLE_OPEN_MS)
     openedAt = null
     fanout('disconnected')
     scheduleReconnect()

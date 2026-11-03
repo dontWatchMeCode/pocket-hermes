@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { RECONNECT_STABLE_OPEN_MS } from '../third_party/hermes/reconnect-backoff.ts'
+import { nextAttemptCount } from '../shared/reconnect.ts'
 import { applyGatewayEvent, transcriptState } from '../shared/gateway-transcript.ts'
 import { randomId } from '../shared/ids.ts'
 import { mergeActivity, withActivity } from '../shared/activity.ts'
@@ -65,6 +67,29 @@ test('resume snapshot at a later segment is not treated as that segment prefix',
   assert.equal(state.error, '')
   const texts = state.messages[0]!.parts.flatMap(part => part.type === 'text' ? [part.text] : [])
   assert.equal(texts.at(-1), 'abcdef')
+})
+
+test('reconnect ladder climbs for a socket that dies immediately and resets once stable', () => {
+  const now = 1_000_000
+  // Dial 1 opens and the proxy drops it 40 ms later: the ladder must still climb.
+  let attempts = nextAttemptCount(0, now, now + 40, RECONNECT_STABLE_OPEN_MS)
+  assert.equal(attempts, 1)
+  attempts = nextAttemptCount(attempts, now + 1000, now + 1040, RECONNECT_STABLE_OPEN_MS)
+  assert.equal(attempts, 2)
+  attempts = nextAttemptCount(attempts, now + 2000, now + 2040, RECONNECT_STABLE_OPEN_MS)
+  assert.equal(attempts, 3)
+  // A socket that stayed up resets it, so the next drop starts the ladder over.
+  assert.equal(nextAttemptCount(attempts, now, now + RECONNECT_STABLE_OPEN_MS, RECONNECT_STABLE_OPEN_MS), 0)
+})
+
+test('after a reconnect, a re-delivered chunk is not applied twice', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'Hello', offset: 0, segment: 0 } })
+  // The replay ring re-sends the same frame once the socket is back.
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Hello', offset: 0, segment: 0 } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: ' world', offset: 5, segment: 0 } })
+  const text = state.messages[0]!.parts[0]
+  assert.equal(text?.type === 'text' && text.text, 'Hello world')
+  assert.equal(state.error, '')
 })
 
 test('activity overrides are removed, not left to shadow the poll', () => {

@@ -20,7 +20,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, connected, attached, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
@@ -95,6 +95,8 @@ async function revealHistory() {
 }
 
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
+// The transcript is on screen but the socket is not attached: dim it, float the bar.
+const stale = computed(() => !mock.value && !attached.value && hasContent.value)
 
 async function loadOlder() {
   if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
@@ -237,7 +239,12 @@ watch(hasContent, (value) => {
     </header>
 
     <div class="relative flex min-h-0 flex-1 flex-col">
-      <div ref="viewport" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll="onScroll">
+      <div
+        ref="viewport"
+        class="min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity"
+        :class="stale ? 'opacity-40' : ''"
+        @scroll="onScroll"
+      >
         <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
           <div v-if="!mock && historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
             <UButton
@@ -288,6 +295,30 @@ watch(hasContent, (value) => {
         </div>
       </div>
 
+      <!-- The transcript is stale while the socket is down: fade it and float the status
+           bar over its lower edge, just above the composer. -->
+      <div
+        v-if="stale"
+        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
+          <UIcon name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin text-neutral-400" />
+          <p class="min-w-0 flex-1 truncate text-neutral-300">
+            {{ error?.message ?? 'Reconnecting to the gateway…' }}
+          </p>
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="soft"
+            @click="retry"
+          >
+            Reconnect
+          </UButton>
+        </div>
+      </div>
+
       <!-- Covers the transcript while it is measured and scrolled, so the first paint is
            already at the bottom and nothing jumps when it is revealed. Outside the scroll
            container so it can never scroll away. -->
@@ -308,14 +339,6 @@ watch(hasContent, (value) => {
         @approve="onApprove"
         @answer="onAnswer"
       />
-      <p v-if="!mock && !connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
-        Reconnecting to the gateway…
-      </p>
-      <p v-if="!mock && error && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
-        {{ error.message }} <button type="button" class="underline" @click="retry">
-          Reconnect
-        </button>
-      </p>
       <p v-if="!mock && uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
         A previous submission could not be confirmed. Check history before sending it again.
         <button type="button" class="underline" @click="input = uncertainPrompt">
