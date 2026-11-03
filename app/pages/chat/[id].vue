@@ -36,6 +36,13 @@ const { messages, status, error, sendMessage, stop } = useChat({
   }
 })
 
+const hasContent = computed(() =>
+  messages.value.some(message => message.parts?.some(part => part.type === 'text' && part.text?.trim()))
+)
+
+const { sessions } = useSessions()
+const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? 'New conversation')
+
 function submit() {
   const text = input.value.trim()
   if (!text) return
@@ -53,23 +60,49 @@ onMounted(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
+    <header class="hidden items-center gap-3 border-b border-(--ui-border) px-4 py-2.5 md:flex">
+      <p class="truncate text-[13px] font-medium text-neutral-300">
+        {{ title }}
+      </p>
+      <span class="ml-auto shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-neutral-400">
+        hermes-agent
+      </span>
+    </header>
+
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <UChatMessages
-        should-auto-scroll
-        :messages="messages"
-        :status="status"
-        class="mx-auto max-w-3xl px-3 py-4"
-      >
-        <template #content="{ message }">
-          <ChatMessageContent :message="message" />
-        </template>
-      </UChatMessages>
+      <div class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
+        <div v-if="!hasContent" class="flex flex-col items-center gap-2 py-16 text-center">
+          <p class="text-base font-medium text-neutral-300">
+            New conversation
+          </p>
+          <p class="max-w-sm text-sm text-neutral-500">
+            It runs on your own gateway — tools, files and history stay on the box.
+          </p>
+        </div>
+
+        <UChatMessages
+          v-else
+          should-auto-scroll
+          :messages="messages"
+          :status="status"
+          :spacing-offset="140"
+        >
+          <template #content="{ message }">
+            <ChatMessageContent :message="message" />
+          </template>
+        </UChatMessages>
+      </div>
     </div>
 
-    <p v-if="error" class="mx-auto max-w-3xl px-3 pb-2 text-sm text-(--ui-error)">
+    <p v-if="error" class="mx-auto w-full max-w-3xl px-4 pb-2 text-sm text-(--ui-error)">
       {{ error.message }}
     </p>
 
-    <ChatComposer v-model="input" :status="status" @submit="submit" @stop="stop()" />
+    <ChatComposer
+      v-model="input"
+      :status="status"
+      @submit="submit"
+      @stop="stop()"
+    />
   </div>
 </template>

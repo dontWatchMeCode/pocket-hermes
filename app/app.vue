@@ -9,7 +9,11 @@ useHead({
     { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
     { key: 'theme-color', name: 'theme-color', content: color }
   ],
-  link: [{ rel: 'icon', href: '/favicon.ico' }],
+  link: [
+    { rel: 'icon', href: '/favicon.ico' },
+    { rel: 'manifest', href: '/manifest.webmanifest' },
+    { rel: 'apple-touch-icon', href: '/icon-192.png' }
+  ],
   htmlAttrs: { lang: 'en' }
 })
 
@@ -17,6 +21,13 @@ useSeoMeta({
   title: 'Hermes',
   description: 'Personal Hermes client',
   robots: 'noindex, nofollow'
+})
+
+// Registered only in production builds: a dev-time worker would cache Vite
+// modules and make every HMR reload serve stale code.
+onMounted(() => {
+  if (import.meta.dev || !('serviceWorker' in navigator)) return
+  void navigator.serviceWorker.register('/sw.js')
 })
 </script>
 

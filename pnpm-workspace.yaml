@@ -3,3 +3,13 @@
 # 20160 minutes = 14 days. This user's rule: no dependency version younger than
 # two weeks may install — including transitive ones. See AGENTS.md.
 minimumReleaseAge: 20160
+
+# Build scripts are blocked by default. None of these need to run: esbuild and
+# unrs-resolver ship prebuilt platform packages, vue-demi only picks a shim at
+# runtime, and the watcher/oxide binaries arrive as optional deps.
+allowBuilds:
+  '@parcel/watcher': false
+  '@tailwindcss/oxide': false
+  esbuild: false
+  unrs-resolver: false
+  vue-demi: false

@@ -10,9 +10,9 @@ Rules that bind every session in this folder.
 
 ## Lint and format
 
-- `pnpm lint` (ESLint 10 via `@nuxt/eslint`) and `pnpm format:check` (Prettier 3, `eslint-config-prettier` so the two never disagree) must both pass before a commit.
+- `pnpm lint` (ESLint 10 via `@nuxt/eslint`, plus the Tailwind class checker) must pass before a commit. `pnpm lint:fix` applies the formatting.
+- ESLint's stylistic layer *is* the formatter here — there is no Prettier, so the two can never disagree. Do not hand-format against it.
 - `pnpm typecheck` (`nuxt typecheck`) must pass before a commit that touches `.ts`/`.vue`.
-- Prettier config is the only formatting opinion in the repo; do not hand-format around it.
 
 ## Models
 

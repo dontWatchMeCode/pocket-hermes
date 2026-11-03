@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const modelValue = defineModel<string>({ default: '' })
-const props = defineProps<{ status: 'ready' | 'submitted' | 'streaming' | 'error'; placeholder?: string }>()
-const emit = defineEmits<{ submit: []; stop: [] }>()
+const props = defineProps<{ status: 'ready' | 'submitted' | 'streaming' | 'error', placeholder?: string }>()
+const emit = defineEmits<{ submit: [], stop: [] }>()
 
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const busy = computed(() => ['submitted', 'streaming'].includes(props.status))
@@ -46,7 +46,7 @@ onMounted(() => {
         v-model="modelValue"
         rows="1"
         :placeholder="placeholder ?? 'Message Hermes…'"
-        class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-(--ui-text-dimmed)"
+        class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
         data-testid="composer-input"
         @keydown="onKeydown"
         @input="resize"
@@ -69,7 +69,7 @@ onMounted(() => {
         color="primary"
         size="sm"
         aria-label="Send"
-        class="mb-0.5 rounded-full"
+        class="mb-0.5 rounded-full disabled:opacity-40"
         :disabled="!modelValue.trim()"
       />
     </div>

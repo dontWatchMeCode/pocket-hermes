@@ -40,13 +40,27 @@ export default defineEventHandler(async (event) => {
   const hermes = createOpenAI({
     name: 'hermes',
     baseURL: `${String(config.hermesBaseUrl).replace(/\/+$/, '')}/v1`,
-    apiKey: String(config.hermesApiServerKey)
+    apiKey: String(config.hermesApiServerKey),
+    // Neither streamText's `headers` nor the provider's own `headers` option
+    // survived to the request here; wrapping fetch is the deterministic way to
+    // pin X-Hermes-Session-Id on every call. Without it the gateway mints a new
+    // session id per turn and the transcript is never found again.
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+      fetch(input, {
+        ...init,
+        headers: {
+          ...(init?.headers as Record<string, string> | undefined),
+          ...(sessionId ? { 'X-Hermes-Session-Id': sessionId } : {})
+        }
+      })) as typeof fetch
   })
 
   const result = streamText({
-    model: hermes('hermes-agent'),
-    messages: await convertToModelMessages(messages),
-    headers: sessionId ? { 'X-Hermes-Session-Id': sessionId } : {}
+    // .chat() pins /v1/chat/completions: the provider defaults to /v1/responses,
+    // where the gateway does not honour X-Hermes-Session-Id and mints its own
+    // session id every turn.
+    model: hermes.chat('hermes-agent'),
+    messages: await convertToModelMessages(messages)
   })
 
   return result.toUIMessageStreamResponse()

@@ -9,9 +9,8 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "lint": "eslint .",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "typecheck": "nuxt typecheck"
+    "typecheck": "nuxt typecheck",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.0",
@@ -34,8 +33,7 @@
     "@nuxt/eslint": "^1.0.0",
     "@types/node": "^24.0.0",
     "eslint": "^10.0.0",
-    "eslint-config-prettier": "^10.0.0",
-    "prettier": "^3.0.0",
+    "eslint-plugin-better-tailwindcss": "^4.10.0",
     "typescript": "^6.0.0",
     "vue-tsc": "^3.0.0"
   }

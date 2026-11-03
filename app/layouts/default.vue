@@ -28,12 +28,22 @@ watch(() => route.fullPath, () => {
       <div class="px-4 pb-3 text-sm font-semibold tracking-tight">
         Hermes
       </div>
-      <SessionList :groups="groups" :active-id="activeId" @new-chat="newChat" @select="select" />
+      <SessionList
+        :groups="groups"
+        :active-id="activeId"
+        @new-chat="newChat"
+        @select="select"
+      />
     </aside>
 
     <USlideover v-model:open="drawerOpen" side="left" title="Sessions">
       <template #body>
-        <SessionList :groups="groups" :active-id="activeId" @new-chat="newChat" @select="select" />
+        <SessionList
+          :groups="groups"
+          :active-id="activeId"
+          @new-chat="newChat"
+          @select="select"
+        />
       </template>
     </USlideover>
 

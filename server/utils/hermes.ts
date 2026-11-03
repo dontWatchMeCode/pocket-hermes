@@ -40,7 +40,7 @@ export function hermesHeaders(extra: Record<string, string> = {}): Record<string
 /** GET against the gateway, throwing an HTTP error the client can display. */
 export async function hermesGet<T>(path: string): Promise<T> {
   try {
-    return await $fetch<T>(`${baseUrl()}${path}`, { headers: hermesHeaders() })
+    return (await $fetch(`${baseUrl()}${path}`, { headers: hermesHeaders() })) as T
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
     throw createError({
