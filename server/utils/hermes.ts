@@ -60,7 +60,8 @@ export async function hermesGet<T>(path: string): Promise<T> {
     const status = (err as { statusCode?: number }).statusCode ?? 502
     // The upstream URL and ofetch's message stay in the server log: they name
     // internal topology, and the browser only needs to know the gateway failed.
-    console.error(`[hermes] GET ${path} failed:`, err)
+    // A 404 is an expected answer (unknown session), not an incident.
+    if (status !== 404) console.error(`[hermes] GET ${path} failed:`, err)
     throw createError({
       statusCode: status >= 400 && status < 600 ? status : 502,
       statusMessage: 'Gateway request failed'
