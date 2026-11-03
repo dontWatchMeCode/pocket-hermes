@@ -70,4 +70,41 @@ profile switching, artifacts/files browser.
    `delta.content` (text) or as unknown chunks the AI SDK transport drops silently. Probe with
    `curl -N`.
 
+## Status (updated at bbe647b)
+
+Phase 0 done. Probes answered: `/v1/chat/completions` streams OpenAI chunks with
+`delta.content`; `X-Hermes-Session-Id` does continue server-side history (verified by
+recalling a codeword two turns later); `/v1/runs` exists and emits typed SSE
+(`message.delta`, `run.completed`), so approvals are reachable there in phase 4.
+
+Two findings that changed the implementation:
+
+1. **The AI SDK OpenAI provider defaults to `/v1/responses`, not `/v1/chat/completions`.**
+   On the responses path the gateway ignores `X-Hermes-Session-Id` and mints its own
+   session id every turn, so transcripts were never found again. `hermes.chat('hermes-agent')`
+   pins the chat-completions path; this is load-bearing, not style.
+2. **`streamText({ headers })` and the provider's own `headers` option did not reach the
+   request.** Session identity is injected by wrapping the provider's `fetch`.
+
+Phases 1, 1b, 2, 3 and 5 are implemented and verified in a real browser: stream, stop,
+markdown, session list, history reload after a full page load, PWA shell + service worker
+(registered in production builds only). Phase 4 (approvals) is not started.
+
+Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
+motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
+exclusions; 928 packages then resolved inside the gate.
+
+## Running it
+
+```bash
+pnpm install
+pnpm dev --port 3010        # http://127.0.0.1:3010
+pnpm build && PORT=3020 NUXT_HERMES_BASE_URL=http://127.0.0.1:8642 \
+  NUXT_HERMES_API_SERVER_KEY=... node .output/server/index.mjs
+```
+
+The key is read server-side only (`runtimeConfig.hermesApiServerKey`); `.env` is gitignored
+and `.env.example` carries the two variable names.
+
 Reference: <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>
+
