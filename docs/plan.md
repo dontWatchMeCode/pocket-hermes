@@ -94,6 +94,13 @@ not reaching the request no longer apply.
 
 ### Session data
 
+- **One socket for the app** (`app/composables/useGatewayConnection.ts`): a module-level
+  client, connected once, shared by every chat. Switching chats pays only `session.resume`
+  (the agent build), not ticket mint + handshake. Subscribers register/unregister handlers and
+  reconnect/backoff lives there; a reconnect re-attaches the open chat by itself.
+- **History cache + prefetch** (`app/composables/useHistoryCache.ts`): one page per session,
+  most recent 12. A cached page paints immediately when a chat opens; `pointerdown`/`focus`
+  on a session row warms the page and its route chunk before the click lands.
 - **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
   pending approvals/questions.
 - **Session list**: REST `GET /api/sessions` (API-server key), broad and cheap.

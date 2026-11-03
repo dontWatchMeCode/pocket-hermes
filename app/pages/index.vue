@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { randomId } from '~~/shared/ids'
+import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnection'
 
 const input = ref('')
 const pending = useState<string>('pendingPrompt', () => '')
@@ -14,11 +15,14 @@ async function submit() {
   error.value = ''
   requestId ??= randomId()
   try {
-    const { createGatewaySession } = await import('~/utils/gateway')
-    const id = await createGatewaySession(requestId)
+    await ensureGateway()
+    const result = await gatewayRequest<{ stored_session_id?: string }>('session.create', {
+      source: 'gui', close_on_disconnect: false, idempotency_key: requestId
+    })
+    if (!result.stored_session_id) throw new Error('Gateway returned no stored session id')
     pending.value = text
     await refreshNuxtData('sessions')
-    await navigateTo(`/chat/${id}`)
+    await navigateTo(`/chat/${result.stored_session_id}`)
   } catch {
     error.value = 'Could not create a gateway session. Your draft is unchanged; try again.'
   } finally { creating.value = false }

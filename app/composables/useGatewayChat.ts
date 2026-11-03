@@ -1,13 +1,14 @@
 import type { SessionResumeResult } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
-import { reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
 import { applyGatewayEvent, transcriptState } from '~~/shared/gateway-transcript'
 import type { ChatMessage, HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
-import { JsonRpcGatewayClient, openGateway } from '~/utils/gateway'
+import { ensureGateway, gatewayConnected, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
+import { cachedHistory, fetchHistory } from './useHistoryCache'
 
 export function useGatewayChat(id: string) {
-  const state = shallowRef(transcriptState())
+  const seed = cachedHistory(id)
+  const state = shallowRef(transcriptState(seed?.messages ?? []))
   const messages = computed({
     get: () => state.value.messages,
     set: (messages: ChatMessage[]) => {
@@ -17,26 +18,22 @@ export function useGatewayChat(id: string) {
   const status = computed(() => state.value.status)
   const error = ref<Error>()
   const historyError = ref<Error>()
-  const historyPending = ref(true)
+  const historyPending = ref(!seed)
   const connected = ref(false)
   const model = ref('hermes-agent')
   const controls = shallowRef<ServerRequest[]>([])
   const uncertainPrompt = ref('')
-  const page = shallowRef<HistoryPage>()
-  const client = new JsonRpcGatewayClient()
+  const page = shallowRef<HistoryPage | undefined>(seed)
   let runtimeId: string | undefined
   let disposed = false
-  let connecting = false
+  let attaching = false
   let hydrating = true
-  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let reconnectAttempts = 0
   const pendingKey = `hermes-pending-${id}`
+  let unsubscribe = () => {}
 
   async function loadHistory() {
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`, { headers: { accept: 'application/json' } })
-      if (!response.ok) throw new Error(`history ${response.status}`)
-      const result = await response.json() as HistoryPage
+      const result = await fetchHistory(id)
       if (disposed) return
       const boundary = result.messages.length ? Math.min(...result.messages.map(message => Number(message.id))) : Infinity
       const older = messages.value.filter(message => Number.isFinite(Number(message.id)) && Number(message.id) < boundary)
@@ -44,77 +41,23 @@ export function useGatewayChat(id: string) {
       page.value = result
       historyError.value = undefined
     } catch {
+      if (disposed) return
       historyError.value = new Error('Could not load conversation history')
     } finally { historyPending.value = false }
   }
 
-  function scheduleReconnect() {
-    if (disposed || reconnectTimer) return
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = undefined
-      void connect()
-    }, reconnectBackoffDelayMs(reconnectAttempts++))
-  }
-
-  client.onState((connection) => {
-    if (connection !== 'closed' && connection !== 'error') return
-    connected.value = false
-    controls.value = []
-    if (!disposed) {
-      error.value = new Error('Gateway disconnected. Reconnecting; accepted work may still be running.')
-      scheduleReconnect()
-    }
-  })
-  client.onRequest((request) => {
-    if (!['approval', 'clarify'].includes(request.method)) return false
-    if (runtimeId && request.params.session_id !== runtimeId && request.params.session_id !== id) return false
-    controls.value = [...controls.value.filter(control => control.id !== request.id), request]
-    return true
-  })
-  client.onAny((event) => {
-    if (event.session_id !== runtimeId && event.session_id !== id) return
-    if (event.type === 'request.cancel') {
-      const requestId = (event.payload as { id?: string } | undefined)?.id
-      controls.value = controls.value.filter(control => control.id !== requestId)
-      return
-    }
-    if (event.type === 'session.info') {
-      const info = event.payload as { model?: string } | undefined
-      if (typeof info?.model === 'string') model.value = info.model
-      return
-    }
-    if (event.type === 'session.replay_gap') {
-      if (!hydrating) client.invalidate('Conversation snapshot required')
-      return
-    }
-    if (hydrating) return
-    state.value = applyGatewayEvent(state.value, event)
-    if (event.type === 'error') error.value = new Error(state.value.error)
-    if (event.type === 'message.complete') {
-      controls.value = []
-      sessionStorage.removeItem(pendingKey)
-      uncertainPrompt.value = ''
-      if (state.value.error) error.value = new Error(state.value.error)
-      void refreshNuxtData('sessions')
-      // The received turn stays visible until the next attach. No text-based matching
-      // or blind merge of live and persisted copies (Desktop's same ownership rule).
-    }
-    if (event.type === 'session.title') void refreshNuxtData('sessions')
-  })
-
-  async function connect() {
-    if (disposed || connecting) return
-    connecting = true
-    connected.value = false
+  async function attach() {
+    if (disposed || attaching) return
+    attaching = true
     hydrating = true
     try {
-      await openGateway(client)
+      await ensureGateway()
       if (disposed) return
+      const client = await ensureGateway()
       if (runtimeId) await client.sessionReplayBarrier(runtimeId)
-      // Attach first, then snapshot: the resume answer carries any live turn, and the
-      // replay barrier above covers the gap. Fetching history first would drop every
-      // event that lands while the (slow) resume builds the agent.
-      const snapshot = await client.request<SessionResumeResult>('session.resume', {
+      // Attach before snapshotting history: the resume answer carries any live turn, and
+      // the replay barrier covers the gap.
+      const snapshot = await gatewayRequest<SessionResumeResult>('session.resume', {
         session_id: id, omit_messages: true, close_on_disconnect: false
       })
       if (disposed) return
@@ -122,7 +65,6 @@ export function useGatewayChat(id: string) {
       if (!runtimeId) throw new Error('Gateway returned no runtime session id')
       controls.value = controls.value.filter(control => control.params.session_id === runtimeId || control.params.session_id === id)
       model.value = String(snapshot.info?.model ?? 'hermes-agent')
-      // Stored history is the transcript of record; the snapshot only restores a live tail.
       await loadHistory()
       if (disposed) return
       const inflight = snapshot.inflight
@@ -137,23 +79,21 @@ export function useGatewayChat(id: string) {
         if (inflight?.assistant) state.value = applyGatewayEvent(state.value, { type: 'message.delta', session_id: runtimeId, payload: { text: inflight.assistant } })
       }
       connected.value = true
-      hydrating = false
-      reconnectAttempts = 0
       error.value = undefined
       // A turn that is not running cannot have an unconfirmed outcome left over.
       uncertainPrompt.value = snapshot.running ? (sessionStorage.getItem(pendingKey) ?? '') : ''
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
-      if (!disposed) {
-        error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
-        if (!page.value) {
-          historyPending.value = false
-          historyError.value = error.value
-        }
-        client.close()
-        scheduleReconnect()
+      if (disposed) return
+      error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
+      if (!page.value) {
+        historyPending.value = false
+        historyError.value = error.value
       }
-    } finally { connecting = false }
+    } finally {
+      attaching = false
+      hydrating = false
+    }
   }
 
   async function sendMessage({ text }: { text: string }) {
@@ -166,7 +106,7 @@ export function useGatewayChat(id: string) {
     messages.value = [...messages.value, { id: `local-${localId}`, role: 'user', parts: [{ type: 'text', text }] }]
     try {
       // Never retry a submission automatically: after a lost ACK its outcome is unknown.
-      await client.request('prompt.submit', { session_id: runtimeId, text }, 0)
+      await gatewayRequest('prompt.submit', { session_id: runtimeId, text }, 0)
       return true
     } catch (cause) {
       uncertainPrompt.value = text
@@ -179,7 +119,7 @@ export function useGatewayChat(id: string) {
   async function stop() {
     if (!connected.value || !runtimeId) return
     try {
-      const result = await client.request<{ status?: string }>('session.interrupt', { session_id: runtimeId })
+      const result = await gatewayRequest<{ status?: string }>('session.interrupt', { session_id: runtimeId })
       // An ACK alone does not prove the turn stopped; the terminal event does. But a
       // `not_interrupted` answer means nothing was running, so drop the busy state.
       if (result.status === 'not_interrupted' && ['submitted', 'streaming'].includes(status.value)) {
@@ -197,7 +137,7 @@ export function useGatewayChat(id: string) {
   async function answer(control: ServerRequest, qid: string, answer: string) {
     if (!connected.value || !controls.value.includes(control)) return
     try {
-      const result = await client.request<{ remaining?: string[], status?: string }>('clarify.lock', { request_id: control.id, question_id: qid, answer })
+      const result = await gatewayRequest<{ remaining?: string[], status?: string }>('clarify.lock', { request_id: control.id, question_id: qid, answer })
       const questions = control.params.questions
       if (result.status === 'expired' || !result.remaining?.length) controls.value = controls.value.filter(request => request !== control)
       else if (Array.isArray(questions)) controls.value = controls.value.map(request => request === control
@@ -207,20 +147,65 @@ export function useGatewayChat(id: string) {
   }
 
   function retry() {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = undefined
-    client.close()
-    return connect()
+    invalidateGateway('Reconnect requested from the chat')
+    return attach()
   }
 
   onMounted(() => {
     uncertainPrompt.value = sessionStorage.getItem(pendingKey) ?? ''
-    void connect()
+    unsubscribe = subscribeGateway({
+      onState(connection) {
+        if (connection === 'connected') {
+          connected.value = gatewayConnected()
+          void attach()
+          return
+        }
+        connected.value = false
+        controls.value = []
+        if (!disposed) error.value = new Error('Gateway disconnected. Reconnecting; accepted work may still be running.')
+      },
+      onRequest(request) {
+        if (!['approval', 'clarify'].includes(request.method)) return false
+        if (runtimeId && request.params.session_id !== runtimeId && request.params.session_id !== id) return false
+        controls.value = [...controls.value.filter(control => control.id !== request.id), request]
+        return true
+      },
+      onEvent(event) {
+        if (event.session_id !== runtimeId && event.session_id !== id) return
+        if (event.type === 'request.cancel') {
+          const requestId = (event.payload as { id?: string } | undefined)?.id
+          controls.value = controls.value.filter(control => control.id !== requestId)
+          return
+        }
+        if (event.type === 'session.info') {
+          const info = event.payload as { model?: string } | undefined
+          if (typeof info?.model === 'string') model.value = info.model
+          return
+        }
+        if (event.type === 'session.replay_gap') {
+          if (!hydrating) invalidateGateway('Conversation snapshot required')
+          return
+        }
+        if (hydrating) return
+        state.value = applyGatewayEvent(state.value, event)
+        if (event.type === 'error') error.value = new Error(state.value.error)
+        if (event.type === 'message.complete') {
+          controls.value = []
+          sessionStorage.removeItem(pendingKey)
+          uncertainPrompt.value = ''
+          if (state.value.error) error.value = new Error(state.value.error)
+          void refreshNuxtData('sessions')
+        }
+        if (event.type === 'session.title') void refreshNuxtData('sessions')
+      }
+    })
+    // A cached transcript paints before the socket is ready; attach follows immediately.
+    void attach()
   })
+
   onBeforeUnmount(() => {
     disposed = true
-    clearTimeout(reconnectTimer)
-    client.close()
+    unsubscribe()
   })
 
   return { messages, status, error, historyError, historyPending, page, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry }

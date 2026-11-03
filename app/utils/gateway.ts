@@ -19,15 +19,3 @@ export async function openGateway(client: JsonRpcGatewayClient) {
     remove()
   }
 }
-
-export async function createGatewaySession(requestId: string) {
-  const client = new JsonRpcGatewayClient()
-  try {
-    await openGateway(client)
-    const result = await client.request<{ session_id: string, stored_session_id: string }>('session.create', {
-      source: 'gui', close_on_disconnect: false, idempotency_key: requestId
-    })
-    if (!result.stored_session_id) throw new Error('Gateway returned no stored session id')
-    return result.stored_session_id
-  } finally { client.close() }
-}

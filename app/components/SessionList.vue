@@ -1,6 +1,17 @@
 <script setup lang="ts">
+import { prefetchChat } from '~/composables/useHistoryCache'
+
 defineProps<{ groups: SessionGroup[], activeId?: string, error?: string }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
+
+// Warm the history page and route chunk before the click lands. pointerdown fires on
+// touch too, which is the device this is built for.
+const prefetched = new Set<string>()
+function prefetch(id: string) {
+  if (id === useRoute().params.id || prefetched.has(id)) return
+  prefetched.add(id)
+  prefetchChat(id)
+}
 </script>
 
 <template>
@@ -25,6 +36,8 @@ const emit = defineEmits<{ newChat: [], select: [id: string] }>()
         type="button"
         class="truncate rounded-lg px-2 py-2 text-left text-[13.5px] leading-5 text-neutral-300 transition-colors hover:bg-white/5 hover:text-white"
         :class="session.id === activeId && 'bg-white/10 text-white'"
+        @pointerdown="prefetch(session.id)"
+        @focus="prefetch(session.id)"
         @click="emit('select', session.id)"
       >
         {{ session.title }}
