@@ -87,6 +87,9 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
   a "Simulate working" toggle that drives the composer and the sidebar spinner without a gateway
   turn. The flask button beside the model name toggles it.
+- Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
+  Pinning is client-side only (`localStorage: hermes-pinned`): hover a row, click the pin, and it
+  moves to a "Pinned" section above the date groups.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
