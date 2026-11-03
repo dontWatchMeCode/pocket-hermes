@@ -27,11 +27,12 @@ const hasContent = computed(() =>
 const initialising = computed(() => !hasContent.value && (historyPending.value || !connected.value))
 
 // useLazyFetch resolves after first paint; adopt the transcript once it lands.
-watch([historyStatus, data, mounted], () => {
+watch([historyStatus, data, mounted, initialising], () => {
   if (historyStatus.value !== 'success' || !mounted.value) return
   nextOffset.value = data.value?.nextOffset ?? null
   historyBoundary = data.value?.latestId ?? null
-  if (!hasContent.value) historyReady.value = true
+  // Nothing to position: reveal the empty state once the gateway is attached.
+  if (!hasContent.value && !initialising.value) historyReady.value = true
 }, { immediate: true })
 
 async function revealHistory() {
@@ -133,66 +134,68 @@ onMounted(() => {
       </span>
     </header>
 
-    <div ref="viewport" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll="onScroll">
-      <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
-        <div v-if="historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
-          <UButton
-            color="neutral"
-            variant="ghost"
-            :loading="loadingOlder"
-            :disabled="busy || !historyReady"
-            @click="loadOlder"
-          >
-            {{ olderError ? 'Could not load older messages — retry' : 'Load older messages' }}
-          </UButton>
-        </div>
-        <div
-          v-if="historyError"
-          class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
-        >
-          Could not load this conversation — the gateway did not answer.
-          <button type="button" class="underline" @click="retry">
-            Retry
-          </button>
-        </div>
+    <div class="relative flex min-h-0 flex-1 flex-col">
+      <div ref="viewport" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll="onScroll">
+        <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
+          <div v-if="historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
+            <UButton
+              color="neutral"
+              variant="ghost"
+              :loading="loadingOlder"
+              :disabled="busy || !historyReady"
+              @click="loadOlder"
+            >
+              {{ olderError ? 'Could not load older messages — retry' : 'Load older messages' }}
+            </UButton>
+          </div>
 
-        <div
-          v-else-if="!mounted || initialising"
-          class="flex items-center justify-center gap-2 py-16 text-sm text-neutral-400"
-          aria-live="polite"
-        >
-          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
-          Loading conversation…
-        </div>
+          <div v-if="hasContent" :class="{ invisible: !historyReady }">
+            <Suspense @resolve="revealHistory">
+              <UChatMessages
+                should-auto-scroll
+                :should-scroll-to-bottom="false"
+                :messages="messages"
+                :status="status"
+                :spacing-offset="140"
+              >
+                <template #content="{ message }">
+                  <ChatMessageContent :message="message" />
+                </template>
+              </UChatMessages>
+              <template #fallback>
+                <div class="h-24" />
+              </template>
+            </Suspense>
+          </div>
 
-        <div v-else-if="!hasContent" class="flex flex-col items-center gap-2 py-16 text-center">
-          <p class="text-base font-medium text-neutral-300">
-            New conversation
-          </p>
-          <p class="max-w-sm text-sm text-neutral-500">
-            It runs on your own gateway — tools, files and history stay on the box.
-          </p>
-        </div>
+          <div v-else-if="historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
+            Could not load this conversation — the gateway did not answer.
+            <button type="button" class="underline" @click="retry">
+              Retry
+            </button>
+          </div>
 
-        <Suspense v-else @resolve="revealHistory">
-          <UChatMessages
-            should-auto-scroll
-            :should-scroll-to-bottom="false"
-            :class="{ invisible: !historyReady }"
-            :messages="messages"
-            :status="status"
-            :spacing-offset="140"
-          >
-            <template #content="{ message }">
-              <ChatMessageContent :message="message" />
-            </template>
-          </UChatMessages>
-          <template #fallback>
-            <p class="py-16 text-center text-sm text-neutral-400" role="status">
-              Loading conversation…
+          <div v-else-if="!initialising" class="flex flex-col items-center gap-2 py-16 text-center">
+            <p class="text-base font-medium text-neutral-300">
+              New conversation
             </p>
-          </template>
-        </Suspense>
+            <p class="max-w-sm text-sm text-neutral-500">
+              It runs on your own gateway — tools, files and history stay on the box.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Covers the transcript while it is measured and scrolled, so the first paint is
+           already at the bottom and nothing jumps when it is revealed. Outside the scroll
+           container so it can never scroll away. -->
+      <div
+        v-if="!historyReady && !historyError"
+        class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
+        aria-live="polite"
+      >
+        <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        Loading conversation…
       </div>
     </div>
 
