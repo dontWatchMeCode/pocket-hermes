@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 
-defineProps<{ controls: ServerRequest[], disabled: boolean }>()
+const props = defineProps<{ controls: ServerRequest[], disabled: boolean }>()
 const emit = defineEmits<{
   approve: [control: ServerRequest, choice: string]
   answer: [control: ServerRequest, qid: string, answer: string | null]
@@ -13,10 +13,6 @@ interface Question {
   choices?: string[]
   multi_select?: boolean
 }
-
-const drafts = reactive<Record<string, string>>({})
-const picked = reactive<Record<string, string[]>>({})
-const key = (control: ServerRequest, qid: string) => `${control.id}-${qid}`
 
 function questions(control: ServerRequest): Question[] {
   const raw = control.params.questions
@@ -36,29 +32,14 @@ function approvalChoices(control: ServerRequest): string[] {
   return Array.isArray(raw) ? raw.filter((choice): choice is string => ['once', 'session', 'always', 'deny'].includes(choice)) : ['once', 'deny']
 }
 
-function isPicked(control: ServerRequest, question: Question, choice: string) {
-  return picked[key(control, question.qid)]?.includes(choice) ?? false
+const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }
+
+function answer(control: ServerRequest, qid: string, value: string | null) {
+  emit('answer', control, qid, value)
 }
 
-function toggle(control: ServerRequest, question: Question, choice: string) {
-  const id = key(control, question.qid)
-  const current = picked[id] ?? []
-  picked[id] = current.includes(choice) ? current.filter(item => item !== choice) : [...current, choice]
-}
-
-// The wire answer for a multi-select is a JSON array of strings (Desktop does the same);
-// an empty selection is a valid "none of these" answer.
-function sendMulti(control: ServerRequest, question: Question) {
-  const id = key(control, question.qid)
-  const values = [...(picked[id] ?? []), (drafts[id] ?? '').trim()].filter(Boolean)
-  emit('answer', control, question.qid, values.length ? JSON.stringify(values) : null)
-}
-
-function sendFree(control: ServerRequest, question: Question) {
-  const value = (drafts[key(control, question.qid)] ?? '').trim()
-  if (!value) return
-  emit('answer', control, question.qid, value)
-}
+// `props` is read in the template; keep the reference explicit for the lint rule.
+void props
 </script>
 
 <template>
@@ -85,71 +66,22 @@ function sendFree(control: ServerRequest, question: Question) {
           variant="soft"
           @click="emit('approve', control, choice)"
         >
-          {{ { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }[choice] }}
+          {{ LABELS[choice] }}
         </UButton>
       </div>
     </template>
 
-    <template v-else>
-      <div v-for="question in questions(control)" :key="question.qid" class="mb-3 space-y-2 last:mb-0">
-        <p class="text-sm font-medium">
-          {{ question.question }}
-        </p>
-
-        <!-- Single choice: pick one, answered immediately. -->
-        <div v-if="question.choices?.length && !question.multi_select" class="flex flex-wrap gap-2">
-          <UButton
-            v-for="choice in question.choices"
-            :key="choice"
-            :disabled="disabled"
-            color="neutral"
-            variant="soft"
-            @click="emit('answer', control, question.qid, choice)"
-          >
-            {{ choice }}
-          </UButton>
-        </div>
-
-        <!-- Multi choice: toggle, then confirm. -->
-        <template v-else-if="question.choices?.length">
-          <div class="flex flex-wrap gap-2">
-            <UButton
-              v-for="choice in question.choices"
-              :key="choice"
-              :disabled="disabled"
-              :color="isPicked(control, question, choice) ? 'primary' : 'neutral'"
-              :variant="isPicked(control, question, choice) ? 'solid' : 'soft'"
-              :icon="isPicked(control, question, choice) ? 'i-lucide-check' : undefined"
-              @click="toggle(control, question, choice)"
-            >
-              {{ choice }}
-            </UButton>
-          </div>
-          <UInput
-            v-model="drafts[key(control, question.qid)]"
-            :disabled="disabled"
-            class="w-full"
-            placeholder="Anything else? (optional)"
-            @keydown.enter.prevent="sendMulti(control, question)"
-          />
-          <UButton :disabled="disabled" @click="sendMulti(control, question)">
-            Answer
-          </UButton>
-        </template>
-
-        <!-- Open question. -->
-        <form v-else class="space-y-2" @submit.prevent="sendFree(control, question)">
-          <UTextarea
-            v-model="drafts[key(control, question.qid)]"
-            :disabled="disabled"
-            class="w-full"
-            placeholder="Your answer…"
-          />
-          <UButton type="submit" :disabled="disabled || !drafts[key(control, question.qid)]?.trim()">
-            Answer
-          </UButton>
-        </form>
-      </div>
-    </template>
+    <div
+      v-for="question in questions(control)"
+      v-else
+      :key="question.qid"
+      class="mb-3 last:mb-0"
+    >
+      <ChatClarifyQuestion
+        :question="question"
+        :disabled="disabled"
+        @answer="(qid, value) => answer(control, qid, value)"
+      />
+    </div>
   </section>
 </template>
