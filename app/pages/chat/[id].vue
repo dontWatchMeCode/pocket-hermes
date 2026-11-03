@@ -31,9 +31,18 @@ const viewMessages = computed(() => mock.value ? mockState.value.messages : mess
 const viewStatus = computed(() => mock.value ? mockState.value.status : status.value)
 const viewControls = computed(() => mock.value ? mockControls.value : controls.value)
 const mockWorking = computed(() => mock.value && mockState.value.status !== 'ready')
+const mockDisconnected = ref(false)
 
 function toggleMock() {
   return navigateTo(mock.value ? `/chat/${id}` : `/chat/${id}?mock=1`)
+}
+
+function reconnect() {
+  if (mock.value) {
+    mockDisconnected.value = false
+    return
+  }
+  void retry()
 }
 
 function toggleWorking() {
@@ -95,8 +104,9 @@ async function revealHistory() {
 }
 
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
-// The transcript is on screen but the socket is not attached: dim it, float the bar.
-const stale = computed(() => !mock.value && !attached.value && hasContent.value)
+// The transcript is on screen but the socket is not attached: fade it, float the bar.
+// In mock mode a toggle drives the same state so it can be checked without killing anything.
+const stale = computed(() => hasContent.value && (mock.value ? mockDisconnected.value : !attached.value))
 
 async function loadOlder() {
   if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
@@ -303,16 +313,16 @@ watch(hasContent, (value) => {
         role="status"
         aria-live="polite"
       >
-        <div class="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
+        <div class="mx-auto flex w-full max-w-[450px] items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
           <UIcon name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin text-neutral-400" />
           <p class="min-w-0 flex-1 truncate text-neutral-300">
-            {{ error?.message ?? 'Reconnecting to the gateway…' }}
+            {{ mock ? 'Simulated disconnect — nothing was contacted.' : (error?.message ?? 'Reconnecting to the gateway…') }}
           </p>
           <UButton
             size="xs"
             color="neutral"
             variant="soft"
-            @click="retry"
+            @click="reconnect"
           >
             Reconnect
           </UButton>
@@ -371,6 +381,14 @@ watch(hasContent, (value) => {
         @click="toggleQuestion"
       >
         Question card
+      </UButton>
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="soft"
+        @click="mockDisconnected = !mockDisconnected"
+      >
+        {{ mockDisconnected ? 'Reconnect' : 'Simulate disconnect' }}
       </UButton>
       <span class="self-center text-[11px] text-neutral-500">Mock — nothing leaves this page</span>
     </div>
