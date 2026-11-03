@@ -86,6 +86,8 @@ function stateLabel(state: string) {
           icon="i-lucide-plus"
           label="New chat"
           class="justify-start rounded-xl"
+          :disabled="mock"
+          :title="mock ? 'Leave mock mode to start a real chat' : undefined"
           @click="emit('newChat')"
         />
         <UButton

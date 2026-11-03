@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RECONNECT_STABLE_OPEN_MS } from '../third_party/hermes/reconnect-backoff.ts'
 import { nextAttemptCount } from '../shared/reconnect.ts'
+import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunning } from '../app/utils/mock-chat.ts'
 import { applyGatewayEvent, transcriptState } from '../shared/gateway-transcript.ts'
 import { randomId } from '../shared/ids.ts'
 import { mergeActivity, withActivity } from '../shared/activity.ts'
@@ -90,6 +91,28 @@ test('after a reconnect, a re-delivered chunk is not applied twice', () => {
   const text = state.messages[0]!.parts[0]
   assert.equal(text?.type === 'text' && text.text, 'Hello world')
   assert.equal(state.error, '')
+})
+
+test('mock fixtures stay the shape the chat expects', () => {
+  const base = mockMessages()
+  const running = mockRunning()
+  // The running turn is appended, so follow-scroll can be judged under real history.
+  assert.equal(running.length, base.length + 2)
+  const last = running.at(-1)!
+  assert.equal(last.role, 'assistant')
+  assert.equal(last.parts.filter(part => part.type === 'data-tool' && part.data.state === 'running').length, 1)
+  assert.ok(last.parts.some(part => part.type === 'text' && part.state === 'streaming'))
+  // Enough turns to scroll, and every one carries a tool row.
+  const long = mockLongTranscript()
+  assert.ok(long.length >= 20)
+  assert.ok(long.every(message => message.parts.length > 0))
+  // Approval choices must match what the card renders.
+  const approval = mockApproval()
+  assert.deepEqual(approval.params.choices, ['once', 'session', 'always', 'deny'])
+  const question = mockQuestion()
+  const questions = question.params.questions as { qid: string, multi_select?: boolean }[]
+  assert.equal(questions.length, 3)
+  assert.equal(questions.filter(item => item.multi_select).length, 1)
 })
 
 test('activity overrides are removed, not left to shadow the poll', () => {

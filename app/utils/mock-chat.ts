@@ -1,3 +1,4 @@
+import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ChatMessage } from '~~/shared/chat'
 
 const markdown = [
@@ -128,7 +129,7 @@ export function mockLongTranscript(): ChatMessage[] {
 }
 
 /** Shape the approval card expects; nothing is sent anywhere. */
-export function mockApproval() {
+export function mockApproval(): ServerRequest {
   return {
     id: 'mock-approval',
     method: 'approval',
@@ -142,10 +143,10 @@ export function mockApproval() {
     respond: () => {},
     fail: () => {},
     decline: () => {}
-  }
+  } as ServerRequest
 }
 
-export function mockQuestion() {
+export function mockQuestion(): ServerRequest {
   return {
     id: 'mock-question',
     method: 'clarify',
@@ -161,5 +162,5 @@ export function mockQuestion() {
     respond: () => {},
     fail: () => {},
     decline: () => {}
-  }
+  } as ServerRequest
 }

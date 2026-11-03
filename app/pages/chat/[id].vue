@@ -117,14 +117,66 @@ function toggleWorking() {
   startStream()
 }
 
+const mockActions = computed(() => [
+  {
+    id: 'work',
+    icon: mockWorking.value ? 'i-lucide-square' : 'i-lucide-loader-circle',
+    label: mockWorking.value ? 'Stop the simulated turn' : 'Simulate a streaming turn',
+    active: mockWorking.value,
+    run: toggleWorking
+  },
+  {
+    id: 'approval',
+    icon: 'i-lucide-shield',
+    label: mockHasApproval.value ? 'Hide approval card' : 'Approval card',
+    active: mockHasApproval.value,
+    run: toggleApproval
+  },
+  {
+    id: 'clarify',
+    icon: 'i-lucide-circle-help',
+    label: mockHasQuestion.value ? 'Hide clarify card' : 'Clarify card',
+    active: mockHasQuestion.value,
+    run: toggleQuestion
+  },
+  {
+    id: 'disconnect',
+    icon: 'i-lucide-wifi-off',
+    label: mockDisconnected.value ? 'Reconnect' : 'Simulate a dropped connection',
+    active: mockDisconnected.value,
+    run: () => { mockDisconnected.value = !mockDisconnected.value }
+  },
+  {
+    id: 'long',
+    icon: 'i-lucide-rows-3',
+    label: 'Long transcript',
+    active: false,
+    run: toggleLongTranscript
+  },
+  {
+    id: 'empty',
+    icon: 'i-lucide-square-dashed',
+    label: 'Empty conversation',
+    active: false,
+    run: clearMock
+  }
+])
+
+const mockBusyState = computed(() =>
+  mockWorking.value || mockHasApproval.value || mockHasQuestion.value || mockDisconnected.value
+)
+
 function toggleLongTranscript() {
   stopMockWorking()
   mockState.value = transcriptState(mockLongTranscript())
+  followBottom.value = true
+  void scrollTranscriptToBottom()
 }
 
 function clearMock() {
   stopMockWorking()
   mockState.value = transcriptState()
+  followBottom.value = true
 }
 
 onBeforeUnmount(() => {
@@ -133,12 +185,12 @@ onBeforeUnmount(() => {
 function toggleApproval() {
   mockControls.value = mockControls.value.some(control => control.id === 'mock-approval')
     ? mockControls.value.filter(control => control.id !== 'mock-approval')
-    : [...mockControls.value, mockApproval() as unknown as ServerRequest]
+    : [...mockControls.value, mockApproval()]
 }
 function toggleQuestion() {
   mockControls.value = mockControls.value.some(control => control.id === 'mock-question')
     ? mockControls.value.filter(control => control.id !== 'mock-question')
-    : [...mockControls.value, mockQuestion() as unknown as ServerRequest]
+    : [...mockControls.value, mockQuestion()]
 }
 
 function onApprove(control: ServerRequest, choice: string) {
@@ -184,6 +236,7 @@ const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value
 const stale = computed(() => hasContent.value && (mock.value ? mockDisconnected.value : !attached.value))
 
 async function loadOlder() {
+  if (mock.value) return
   if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
   loadingOlder.value = true
   olderError.value = false
@@ -290,7 +343,10 @@ onMounted(() => {
 })
 
 watch(mock, (value) => {
-  if (value && mockWorking.value) setSessionActivity(id, 'working')
+  if (value && mockWorking.value) {
+    setSessionActivity(id, 'working')
+    startStream()
+  }
   // The query changes on the same component instance, so the Suspense boundary does not
   // resolve again: re-run the measure-and-scroll step when the real chat comes back.
   if (value) historyReady.value = true
@@ -336,12 +392,13 @@ watch(hasContent, (value) => {
         @scroll="onScroll"
       >
         <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
-          <div v-if="!mock && historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
+          <div v-if="mock || (historyStatus === 'success' && nextOffset !== null)" class="flex justify-center pb-4" aria-live="polite">
             <UButton
               color="neutral"
               variant="ghost"
               :loading="loadingOlder"
-              :disabled="busy || !historyReady"
+              :disabled="mock || busy || !historyReady"
+              :title="mock ? 'Not available in mock mode' : undefined"
               @click="loadOlder"
             >
               {{ olderError ? 'Could not load older messages — retry' : 'Load older messages' }}
@@ -427,7 +484,7 @@ watch(hasContent, (value) => {
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
         :controls="viewControls"
-        :disabled="readonly || (mock ? mockDisconnected : !attached)"
+        :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached)"
         @approve="onApprove"
         @answer="onAnswer"
       />
@@ -439,78 +496,45 @@ watch(hasContent, (value) => {
       </p>
     </div>
 
-    <!-- One 28px icon row: the mock chrome must not steal the space it is meant to judge. -->
-    <div v-if="mock" class="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pb-2">
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md transition-colors"
-        :class="mockWorking ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
-        :aria-pressed="mockWorking"
-        :title="mockWorking ? 'Stop the simulated turn' : 'Simulate a running turn (streams text)'"
-        aria-label="Simulate work"
-        @click="toggleWorking"
-      >
-        <UIcon :name="mockWorking ? 'i-lucide-square' : 'i-lucide-loader-circle'" class="size-4" />
-      </button>
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md transition-colors"
-        :class="mockHasApproval ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
-        :aria-pressed="mockHasApproval"
-        :title="mockHasApproval ? 'Hide the approval card' : 'Show an approval card'"
-        aria-label="Approval card"
-        @click="toggleApproval"
-      >
-        <UIcon name="i-lucide-shield" class="size-4" />
-      </button>
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md transition-colors"
-        :class="mockHasQuestion ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
-        :aria-pressed="mockHasQuestion"
-        :title="mockHasQuestion ? 'Hide the clarify card' : 'Show a clarify card (single, multi, free text)'"
-        aria-label="Clarify card"
-        @click="toggleQuestion"
-      >
-        <UIcon name="i-lucide-circle-help" class="size-4" />
-      </button>
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md transition-colors"
-        :class="mockDisconnected ? 'bg-amber-400/15 text-amber-400' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
-        :aria-pressed="mockDisconnected"
-        :title="mockDisconnected ? 'Reconnect' : 'Simulate a dropped connection'"
-        aria-label="Simulated disconnect"
-        @click="mockDisconnected = !mockDisconnected"
-      >
-        <UIcon name="i-lucide-wifi-off" class="size-4" />
-      </button>
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
-        title="Load a long transcript (scroll and stickiness)"
-        aria-label="Long transcript"
-        @click="toggleLongTranscript"
-      >
-        <UIcon name="i-lucide-rows-3" class="size-4" />
-      </button>
-      <button
-        type="button"
-        class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
-        title="Empty conversation state"
-        aria-label="Empty state"
-        @click="clearMock"
-      >
-        <UIcon name="i-lucide-square-dashed" class="size-4" />
-      </button>
-      <span class="ml-1 truncate text-[11px] text-neutral-500">Mock — no prompts, no model turns</span>
+    <!-- One compact trigger; the labelled switches live in a popover so nothing is guesswork
+         on a phone and the strip cannot squeeze the transcript it is meant to judge. -->
+    <div v-if="mock" class="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-2">
+      <UPopover :content="{ align: 'start', side: 'top' }">
+        <UButton
+          size="sm"
+          color="neutral"
+          :variant="mockBusyState ? 'soft' : 'ghost'"
+          icon="i-lucide-sliders-horizontal"
+          label="Mock controls"
+          :trailing-icon="mockBusyState ? 'i-lucide-circle' : undefined"
+        />
+        <template #content>
+          <div class="w-64 p-1.5" role="group" aria-label="Mock controls">
+            <p class="px-2 pb-1 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+              Mock — no prompts, no model turns
+            </p>
+            <button
+              v-for="action in mockActions"
+              :key="action.id"
+              type="button"
+              class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-300 transition-colors hover:bg-white/5 hover:text-white"
+              :aria-pressed="action.active"
+              @click="action.run"
+            >
+              <UIcon :name="action.icon" class="size-4 shrink-0 text-neutral-400" />
+              <span class="min-w-0 flex-1 truncate">{{ action.label }}</span>
+              <UIcon v-if="action.active" name="i-lucide-check" class="size-4 shrink-0 text-(--ui-primary)" />
+            </button>
+          </div>
+        </template>
+      </UPopover>
     </div>
 
     <ChatComposer
       v-model="input"
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
-      :disabled="readonly || (mock ? mockDisconnected : (!attached || historyPending))"
+      :disabled="(readonly && !mock) || (mock ? mockDisconnected : (!attached || historyPending))"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
     />

@@ -7,8 +7,13 @@ const drawerOpen = ref(false)
 
 const activeId = computed(() => (route.params.id as string | undefined))
 const mock = computed(() => route.query.mock === '1')
+const currentTitle = computed(() => {
+  const item = groups.value.flatMap(group => group.items).find(session => session.id === activeId.value)
+  return item?.title ?? 'Hermes'
+})
 
 function newChat() {
+  if (mock.value) return
   drawerOpen.value = false
   return navigateTo('/')
 }
@@ -57,6 +62,7 @@ watch(() => route.fullPath, () => {
           :groups="groups"
           :active-id="activeId"
           :live="statuses"
+          :error="sessionsError ? 'Sessions unavailable — gateway not reachable.' : ''"
           @new-chat="newChat"
           @select="select"
         />
@@ -72,20 +78,20 @@ watch(() => route.fullPath, () => {
           aria-label="Open sessions"
           @click="drawerOpen = true"
         />
-        <span class="text-sm font-semibold">Hermes</span>
+        <span class="min-w-0 flex-1 truncate text-sm font-semibold">{{ currentTitle }}</span>
+        <span v-if="mock" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400" title="Mock — no prompts, no model turns">
+          mock
+        </span>
         <button
           v-if="activeId"
+          class="ml-auto grid size-9 shrink-0 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
           type="button"
-          class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
           :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
           :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no model turns'"
           @click="toggleMock"
         >
           <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-4" />
         </button>
-        <span v-if="mock" class="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
-          mock
-        </span>
       </header>
 
       <main class="flex min-h-0 flex-1 flex-col">

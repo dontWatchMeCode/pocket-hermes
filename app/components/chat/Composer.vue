@@ -59,6 +59,7 @@ onMounted(() => {
         color="neutral"
         variant="solid"
         size="sm"
+        :disabled="disabled"
         aria-label="Stop"
         class="mb-0.5 rounded-full"
         @click="emit('stop')"
