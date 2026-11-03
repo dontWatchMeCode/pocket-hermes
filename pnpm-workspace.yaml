@@ -1,12 +1,7 @@
-# pnpm workspace settings for this repo (single package, settings only).
-#
-# 20160 minutes = 14 days. This user's rule: no dependency version younger than
-# two weeks may install — including transitive ones. See AGENTS.md.
+# 20160 min = 14 days: no dependency version younger than two weeks (see AGENTS.md).
 minimumReleaseAge: 20160
 
-# Build scripts are blocked by default. None of these need to run: esbuild and
-# unrs-resolver ship prebuilt platform packages, vue-demi only picks a shim at
-# runtime, and the watcher/oxide binaries arrive as optional deps.
+# Build scripts blocked by default; none of these need to run.
 allowBuilds:
   '@parcel/watcher': false
   '@tailwindcss/oxide': false

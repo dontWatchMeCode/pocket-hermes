@@ -23,8 +23,7 @@ useSeoMeta({
   robots: 'noindex, nofollow'
 })
 
-// Registered only in production builds: a dev-time worker would cache Vite
-// modules and make every HMR reload serve stale code.
+// Production only: a dev-time worker caches Vite modules and serves stale code.
 onMounted(() => {
   if (import.meta.dev || !('serviceWorker' in navigator)) return
   void navigator.serviceWorker.register('/sw.js')

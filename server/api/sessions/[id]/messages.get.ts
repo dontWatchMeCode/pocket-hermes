@@ -10,14 +10,7 @@ function usable(m: HermesMessage): boolean {
   return true
 }
 
-/**
- * Transcript for one session, mapped to the UI message shape the chat page renders.
- *
- * The gateway pages at 500 rows (it clamps larger limits), so a single request
- * silently truncated long conversations to their newest slice. Walk the offsets
- * until a short page arrives, then order by id: pages overlap in no way but the
- * gateway returns each page oldest-first inside a newest-first window.
- */
+// Gateway pages at 500 rows (larger limits are clamped), so walk offsets; order by id.
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')
   if (!id) {

@@ -1,12 +1,4 @@
-/**
- * Request guard for the API surface.
- *
- * The app has no login (see docs/plan.md): the deployment model is "reachable
- * only from my tailnet". That makes two things worth enforcing here rather than
- * trusting the browser: the Host header (DNS rebinding would otherwise turn any
- * page into a same-origin client that can drive the agent) and basic abuse caps
- * on the one route that spends money.
- */
+// Host allowlist (DNS rebinding) + abuse caps on the one route that spends money.
 
 const CHAT_WINDOW_MS = 60_000
 const CHAT_MAX_REQUESTS = 20

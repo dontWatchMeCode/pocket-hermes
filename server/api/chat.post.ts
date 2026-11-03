@@ -10,13 +10,7 @@ const bodySchema = z.object({
   sessionId: z.string().regex(SESSION_ID, 'Invalid session id').optional()
 })
 
-/**
- * Streaming chat proxy: browser -> this route -> Hermes /v1/chat/completions.
- *
- * The AI SDK UI protocol is preserved, so the client keeps the stock useChat
- * composable. History lives on the gateway: with a sessionId, X-Hermes-Session-Id
- * makes it read the transcript from state.db and ignore the replayed array.
- */
+/** Streaming proxy: browser <-> /api/chat <-> gateway /v1/chat/completions (AI SDK UI stream). */
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig(event)
 
@@ -39,10 +33,7 @@ export default defineEventHandler(async (event) => {
   const { sessionId } = parsed.data
   const messages = parsed.data.messages as unknown as UIMessage[]
 
-  // Closing the SSE response means the user stopped the turn (or navigated).
-  // Aborting the request is what actually cancels the agent on the gateway: the
-  // browser closing its socket alone leaves the run alive, and the "stopped"
-  // answer then reappears in full on reload.
+  // Abort on client disconnect, or the gateway finishes a turn the user stopped.
   const controller = new AbortController()
   let finished = false
   event.node.res.on('close', () => {
@@ -53,9 +44,7 @@ export default defineEventHandler(async (event) => {
     name: 'hermes',
     baseURL: `${String(config.hermesBaseUrl || 'http://127.0.0.1:8642').replace(/\/+$/, '')}/v1`,
     apiKey: String(config.hermesApiServerKey),
-    // Neither streamText's `headers` nor the provider's own `headers` option
-    // survives to the request; wrapping fetch is the deterministic way to pin
-    // X-Hermes-Session-Id on every call.
+    // The provider's own `headers` option never reaches the request; wrap fetch.
     fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
       fetch(input, {
         ...init,
@@ -67,9 +56,7 @@ export default defineEventHandler(async (event) => {
   })
 
   const result = streamText({
-    // .chat() pins /v1/chat/completions: the provider defaults to /v1/responses,
-    // where the gateway ignores X-Hermes-Session-Id and mints a new session id
-    // every turn (transcripts then vanish).
+    // .chat() forces /v1/chat/completions; /v1/responses ignores the session header.
     model: hermes.chat('hermes-agent'),
     messages: await convertToModelMessages(messages),
     abortSignal: controller.signal,
@@ -79,8 +66,7 @@ export default defineEventHandler(async (event) => {
   })
 
   return result.toUIMessageStreamResponse({
-    // Without this the client sees the literal string "An error occurred."
-    // and nothing is diagnosable from the UI.
+    // Default onError is "An error occurred." — useless in the UI.
     onError: (error) => {
       const message = error instanceof Error ? error.message : String(error)
       return message.slice(0, 300) || 'Chat request failed'

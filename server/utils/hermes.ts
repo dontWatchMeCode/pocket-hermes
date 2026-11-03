@@ -1,15 +1,11 @@
-/**
- * Server-side helpers for talking to the Hermes gateway.
- * The API key lives only in runtimeConfig (NUXT_HERMES_API_SERVER_KEY) and is
- * never exposed to the client: no server/api/* value is serialized by Nuxt.
- */
+// Gateway helpers. The key is server-only runtimeConfig — never send it to the client.
 
 export interface HermesSession {
   id: string
   title: string | null
   source: string
   message_count: number
-  /** Epoch seconds of the last turn. The gateway returns this, not last_activity_at. */
+  /** Epoch seconds of the last turn. */
   last_active: number | null
   started_at: number | null
 }
@@ -58,8 +54,7 @@ export async function hermesGet<T>(path: string): Promise<T> {
     })) as T
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
-    // The upstream URL and ofetch's message stay in the server log: they name
-    // internal topology, and the browser only needs to know the gateway failed.
+    // Upstream URL stays in the server log; the browser only needs "gateway failed".
     // A 404 is an expected answer (unknown session), not an incident.
     if (status !== 404) console.error(`[hermes] GET ${path} failed:`, err)
     throw createError({

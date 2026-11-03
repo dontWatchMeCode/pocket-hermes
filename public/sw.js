@@ -1,12 +1,5 @@
-/* Minimal service worker: network-first everywhere that matters, cache as the
- * fallback rather than the source of truth.
- *
- * Deliberately does NOT precache '/' — the SSR document embeds the session list
- * (conversation titles), which must not be written to Cache Storage at install,
- * and a shell cached at install never updates until the worker's bytes change.
- * The document is cached on first successful navigation instead, and any
- * build/redeploy changes sw.js, which rotates the cache name.
- */
+// Network-first; the shell is cached on first navigation, never at install
+// (the SSR document embeds session titles).
 const CACHE = 'hermes-v1'
 
 self.addEventListener('install', (event) => {

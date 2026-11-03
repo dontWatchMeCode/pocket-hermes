@@ -2,8 +2,7 @@
 const input = ref('')
 const pending = useState<string>('pendingPrompt', () => '')
 
-// crypto.randomUUID is gated on a secure context; a tailnet IP over plain http
-// throws and the typed message would be lost.
+// randomUUID needs a secure context; plain-http tailnet IP throws.
 function newSessionId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 }

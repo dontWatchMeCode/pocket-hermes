@@ -1,10 +1,4 @@
-/**
- * Session list for the sidebar. Thin proxy over the gateway's /api/sessions.
- *
- * `last_active` is the field the gateway actually returns; `last_activity_at`
- * never exists, and falling back to it silently ordered the sidebar by the time
- * a session was *created* instead of last used.
- */
+// Sidebar list. The gateway returns `last_active`; `last_activity_at` never exists.
 export default defineEventHandler(async () => {
   const res = await hermesGet<{ data?: HermesSession[] }>('/api/sessions?limit=100')
 
