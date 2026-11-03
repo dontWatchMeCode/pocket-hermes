@@ -10,11 +10,13 @@ export interface TranscriptState {
   segment: number
   /** Index in the active message where the current segment's parts begin. */
   segmentStart: number
+  /** Gateway offset of the first chunk of the current segment. */
+  segmentBase: number
   sealed: boolean
 }
 
 export function transcriptState(messages: ChatMessage[] = []): TranscriptState {
-  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, segmentStart: 0, sealed: false }
+  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, segmentStart: 0, segmentBase: 0, sealed: false }
 }
 
 /** Presentation reducer; request correlation, heartbeat and replay belong to Desktop's client. */
@@ -32,6 +34,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       next.sealed = false
       next.segment = 0
       next.segmentStart = 0
+      next.segmentBase = 0
       return message
     }
     // Give the touched message a fresh parts array, leaving the rest referentially stable.
@@ -43,15 +46,18 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     return message
   }
   function text(type: 'text' | 'reasoning', value: string, offset?: number, segment?: number) {
-    if (!value) return
     const message = assistant()
     if (segment !== undefined && segment !== next.segment) {
       next.segment = segment
+      // A new segment always opens its own part; the old text must not be extended.
+      next.sealed = true
       next.segmentStart = message.parts.length
-      next.sealed = false
+      next.segmentBase = offset ?? 0
     }
+    if (!value && !next.sealed) return
     const last = message.parts.at(-1)
-    if (!next.sealed && last?.type === type) {
+    const append = !next.sealed && last?.type === type
+    if (append && last) {
       // Hermes offsets count UTF-16 units of the segment already sent, and a tool row does
       // not start a new segment: measure against every text part of this segment.
       let sent = 0
@@ -59,15 +65,23 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         const part = message.parts[index]
         if (part?.type === type) sent += part.text.length
       }
-      if (offset !== undefined && offset > sent) {
-        next.error = 'A stream segment was missed. Reload to refresh the conversation.'
-        return
+      if (offset !== undefined) {
+        const applied = offset - next.segmentBase
+        if (applied > sent) {
+          next.error = 'A stream segment was missed. Reload to refresh the conversation.'
+          return
+        }
+        const chunk = value.slice(Math.max(0, sent - applied))
+        if (chunk) message.parts[message.parts.length - 1] = { ...last, text: last.text + chunk }
+      } else {
+        message.parts[message.parts.length - 1] = { ...last, text: last.text + value }
       }
-      const chunk = offset === undefined ? value : value.slice(Math.max(0, sent - offset))
-      if (chunk) message.parts[message.parts.length - 1] = { ...last, text: last.text + chunk }
     } else {
-      // The value is the whole segment when no offset was given (resume snapshot).
-      message.parts.push({ type, text: offset === undefined ? value : value.slice(Math.max(0, 0 - offset)), state: 'streaming' })
+      // A fresh part starts the segment timeline at this chunk's own offset, which is what
+      // makes a resume snapshot at segment N work: the snapshot is not its prefix.
+      next.segmentStart = message.parts.length
+      if (offset !== undefined) next.segmentBase = offset
+      message.parts.push({ type, text: value, state: 'streaming' })
     }
     next.sealed = false
   }

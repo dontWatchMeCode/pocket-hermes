@@ -38,9 +38,10 @@ function ensureClient(): JsonRpcGatewayClient {
   client.onState((state) => {
     if (state !== 'closed' && state !== 'error') return
     live = false
-    // A socket that opened and died immediately must not reset the backoff ladder,
-    // or a proxy that closes right after the handshake becomes a redial storm.
-    if (openedAt !== null && !isStableOpen(openedAt)) attempts = Math.max(attempts, 1)
+    // All ladder accounting happens here: a socket that had been up long enough resets it,
+    // a socket that died right after the handshake still climbs, so an accept-then-close
+    // proxy cannot turn into a redial storm.
+    attempts = openedAt !== null && isStableOpen(openedAt) ? 0 : attempts + 1
     openedAt = null
     fanout('disconnected')
     scheduleReconnect()
@@ -65,8 +66,6 @@ export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
     .then(() => {
       live = true
       openedAt = Date.now()
-      if (isStableOpen(openedAt)) attempts = 0
-      else attempts = Math.min(attempts, 1)
       fanout('connected')
       return current
     })

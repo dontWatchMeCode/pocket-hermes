@@ -195,9 +195,12 @@ onMounted(() => {
 })
 
 watch(mock, (value) => {
-  // The query changes on the same component instance: leaving the mock needs a fresh
-  // measure-and-scroll cycle, otherwise the real transcript opens at the top.
-  historyReady.value = value
+  // The query changes on the same component instance, so the Suspense boundary does not
+  // resolve again: re-run the measure-and-scroll step when the real chat comes back.
+  if (value) historyReady.value = true
+  else {
+    void nextTick(() => revealHistory())
+  }
   if (!value) setSessionActivity(id, null)
 })
 

@@ -67,6 +67,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       const client = await ensureGateway()
       if (disposed) return
       if (runtimeId) await client.sessionReplayBarrier(runtimeId)
+      // Frames before this point are covered by the resume snapshot's inflight turn; keeping
+      // them would apply the same text twice.
+      buffered = []
       // Attach before snapshotting history: the resume answer carries any live turn, and
       // the replay barrier covers the gap.
       const snapshot = await gatewayRequest<SessionResumeResult>('session.resume', {
@@ -136,9 +139,11 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     const sessionId = String(request.params.session_id ?? '')
     if (sessionId !== id && sessionId !== runtimeId) {
       // Another chat's prompt: abstain without answering it for the agent. `decline` is a
-      // distinct code the backend counts as "no window here shows this", not as an answer.
+      // distinct code the backend counts as "no window here shows this", not as an answer;
+      // before `client.capabilities` lands it sends nothing, so fall through to the channel's
+      // own refusal instead of leaving the asker waiting out its deadline.
       request.decline?.('This app is showing another conversation')
-      return true
+      return false
     }
     controls.value = [...controls.value.filter(control => control.id !== request.id), request]
     return true
@@ -182,21 +187,19 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     if (started) return
     started = true
     uncertainPrompt.value = sessionStorage.getItem(pendingKey) ?? ''
-    // The sidebar reads this straight away, so a short thinking phase still shows up.
-    watch(status, (value) => {
-      if (value === 'ready' || value === 'error') setSessionActivity(id, null)
-      else setSessionActivity(id, 'working')
-    }, { immediate: true })
     unsubscribe = subscribeGateway({ onState, onRequest, onEvent })
     // A cached transcript paints before the socket is ready; attach follows immediately.
     void attach()
   }
 
   function stop() {
-    if (started) {
-      started = false
-      unsubscribe()
-    }
+    if (!started) return
+    started = false
+    unsubscribe()
+    attached.value = false
+    runtimeId = undefined
+    controls.value = []
+    setSessionActivity(id, null)
   }
 
   async function sendMessage({ text }: { text: string }) {
@@ -260,6 +263,13 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     invalidateGateway('Reconnect requested from the chat')
     return attach()
   }
+
+  // The sidebar reads this straight away, so a short thinking phase still shows up.
+  watch(status, (value) => {
+    if (!started) return
+    if (value === 'ready' || value === 'error') setSessionActivity(id, null)
+    else setSessionActivity(id, 'working')
+  }, { immediate: true })
 
   onMounted(() => {
     if (toValue(enabled)) start()

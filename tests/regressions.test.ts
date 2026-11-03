@@ -46,6 +46,27 @@ test('resume snapshot is sealed so the next delta does not slice its head', () =
   assert.equal(parts[1]?.type === 'text' && parts[1].text, 'more')
 })
 
+test('interim commentary then a new segment starts its own part without dropping text', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'Thinking...', offset: 0, segment: 0 } })
+  state = applyGatewayEvent(state, { type: 'message.interim', payload: { text: 'Thinking...', already_streamed: true } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Here', offset: 0, segment: 1 } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: ' is', offset: 4, segment: 1 } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: ' it', offset: 7, segment: 1 } })
+  assert.equal(state.error, '')
+  const texts = state.messages[0]!.parts.flatMap(part => part.type === 'text' ? [part.text] : [])
+  assert.deepEqual(texts, ['Thinking...', 'Here is it'])
+})
+
+test('resume snapshot at a later segment is not treated as that segment prefix', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'x'.repeat(300) } })
+  state = { ...state, sealed: true }
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'abc', offset: 300, segment: 2 } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'def', offset: 303, segment: 2 } })
+  assert.equal(state.error, '')
+  const texts = state.messages[0]!.parts.flatMap(part => part.type === 'text' ? [part.text] : [])
+  assert.equal(texts.at(-1), 'abcdef')
+})
+
 test('activity overrides are removed, not left to shadow the poll', () => {
   let local = withActivity({}, 'a', 'working')
   local = withActivity(local, 'b', 'working')
