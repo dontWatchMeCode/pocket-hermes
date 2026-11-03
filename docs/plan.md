@@ -1,0 +1,73 @@
+# Plan — hermes-pwa
+
+One page. Decisions first, then phases, then the open questions that decide the rest.
+Anything not listed under "v1 scope" is a non-goal.
+
+## Verdict
+
+A Nuxt PWA is the cheapest route to a Hermes client that looks and scrolls the way I want:
+3-4 focused days, no APK, no store, updates on refresh. Native (RN/Flutter) costs 8-12 days
+for the same bar and buys only background execution and notifications, which I do not need.
+
+## Starting point
+
+`nuxt-ui-templates/chat` — MIT, 380 stars, last push 2026-11-02. Nuxt 4.6.3, `@nuxt/ui` 4.12
+(free package; no `ui-pro` dependency), AI SDK v7 (`ai` + `@ai-sdk/vue`), Drizzle + libSQL,
+`nuxt-auth-utils` GitHub OAuth, `@nuxthub/core`, `@vercel/blob`, Shiki, motion-v, ESLint 10.
+It already ships `UChatMessages` / `UChatMessage` / `UChatPrompt` with autoscroll, "scroll to
+bottom" affordance, streaming caret and markdown+highlight, plus a collapsible session sidebar.
+
+Strip on fork: GitHub OAuth (`nuxt-auth-utils`), `@nuxthub/core`, `@vercel/blob`,
+`@ai-sdk/anthropic|google|openai` providers we do not call, and the Drizzle store unless the
+session decision below says keep it.
+
+## Decisions
+
+| Topic | Decision | Why | Reversible? |
+|---|---|---|---|
+| Transport | Nitro route proxies `/api/chat` to Hermes `/v1/chat/completions` with `streamText` from `@ai-sdk/openai` pointed at `baseURL: HERMES_URL/v1` | Client keeps the stock AI SDK UI protocol, so the template's chat components work untouched; the gateway key stays server-side | Yes, swap the route |
+| Session identity | Send `X-Hermes-Session-Id` from the proxy so threads continue server-side in `state.db` and show up in TUI/dashboard | Sessions then exist once, on the box, not per-client | Yes |
+| Auth | Tailscale only; no login screen in v1. `<meta name="robots">` noindex, no public route | Single user, already behind a private tailnet | Yes, add `nuxt-auth-utils` later |
+| Hosting | `nuxt build`, SSR on Node, own port, `tailscale serve` in front; PWA manifest + service worker | Needs a server for the proxy and the key; static-only would expose the key | No (key is the constraint) |
+| Rendering | Markdown split into settled blocks + live tail; `content-visibility: auto` on old messages | Re-parsing the whole message per token is the flicker in every client I rejected | Yes |
+
+## v1 scope
+
+1. Send a message, stream the answer, stop mid-stream.
+2. Session list from Hermes (`GET /api/sessions`), open/resume, new session.
+3. Markdown + code highlighting, copy button, scroll-to-bottom affordance.
+4. Image attachment in (inline images are supported by `/v1/chat/completions`).
+5. PWA: installable, standalone window, offline shell, network-first for `/api`.
+
+## Non-goals v1
+
+Voice, push notifications, background runs, file uploads (unsupported by the API), multi-user,
+profile switching, artifacts/files browser.
+
+## Phases
+
+| # | Phase | Deliverable | Est. |
+|---|---|---|---|
+| 0 | Probe | curl evidence for: streaming shape, `X-Hermes-Session-Id` continuity, approval/clarify reachability, session list shape | 2h |
+| 1 | Skeleton | template forked, stripped, `pnpm lint/typecheck` green, dev server up against the gateway | 4h |
+| 2 | Chat | streaming, stop, markdown, code copy | 1d |
+| 3 | Sessions | list, resume, new, titles | 0.5d |
+| 4 | Approvals | tool rows + approval/clarify prompts (see open question 1) | 1d |
+| 5 | PWA + polish | manifest, SW, safe-area, keyboard, scroll anchoring, dark theme | 1d |
+
+## Open questions (each has a probe, none has an answer yet)
+
+1. **Approvals.** `/v1/chat/completions` streams tool progress as text and cannot answer a prompt.
+   The Runs API (`POST /v1/runs`, `GET /v1/runs/{id}/events`, `POST /v1/runs/{id}/approval`,
+   `POST /v1/runs/{id}/clarify`) can. If approvals work over `/v1/runs`, phase 4 switches the
+   transport for approval-requiring turns only; if they do not, approvals are desktop-only and
+   this client is read-only while a run waits.
+2. **Session continuity.** Docs say a Chat Completions request with `X-Hermes-Session-Id` takes
+   history from the session. Probe: two calls, same id, second one asks "what did I just say".
+3. **`@vite-pwa/nuxt` on Nuxt 4.6** — confirm the module's Nuxt 4 support and its release age
+   before adding it (repo rule: 14 days).
+4. **Streaming protocol details** — whether the gateway emits the tool-progress frames as
+   `delta.content` (text) or as unknown chunks the AI SDK transport drops silently. Probe with
+   `curl -N`.
+
+Reference: <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>
