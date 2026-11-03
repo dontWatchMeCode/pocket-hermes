@@ -23,6 +23,8 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined
 let suspended = false
 // A failed dial reports `error` and then `closed`; the ladder must climb once per dial.
 let failureCounted = false
+// One dial owns `opening`; a suspended attempt must not clobber the next one.
+let openGeneration = 0
 let lastClose: { code?: number, reason?: string } | null = null
 
 function fanout(state: 'connected' | 'disconnected') {
@@ -84,17 +86,23 @@ export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
   if (client && live) return client
   if (opening) return opening
   const current = ensureClient()
-  opening = openGateway(current)
+  const generation = ++openGeneration
+  // A new dial starts a new failure streak; `closed` after `error` is still the same dial.
+  failureCounted = false
+  const attempt = openGateway(current)
     .then(() => {
+      if (generation !== openGeneration || suspended) throw new Error('Gateway attempt superseded')
       live = true
-      failureCounted = false
       lastClose = null
       openedAt = Date.now()
       fanout('connected')
       return current
     })
-    .finally(() => { opening = undefined })
-  return opening
+    .finally(() => {
+      if (generation === openGeneration) opening = undefined
+    })
+  opening = attempt
+  return attempt
 }
 
 export async function gatewayRequest<T>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
@@ -128,6 +136,10 @@ export function gatewayReconnecting(): boolean {
 /** Mock mode is a promise that no traffic leaves the page: stop the socket entirely. */
 export function suspendGateway(): void {
   suspended = true
+  // Retire the in-flight handshake too: resuming must dial again, not await a socket that
+  // was invalidated while the greeting was still pending.
+  openGeneration++
+  opening = undefined
   clearTimeout(reconnectTimer)
   reconnectTimer = undefined
   live = false

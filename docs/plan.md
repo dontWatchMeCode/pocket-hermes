@@ -66,7 +66,7 @@ profile switching, artifacts/files browser.
    gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
    the header only displays the model reported by `session.info`.
 
-## Status (updated on top of 414c4aa)
+## Status (after the three-round review loop)
 
 The client now speaks Hermes Desktop's canonical JSON-RPC over `/api/ws`, through a Nitro
 WebSocket proxy at `/api/gateway`.

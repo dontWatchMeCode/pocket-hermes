@@ -21,6 +21,8 @@ const unsafe = [
   '<a href="javascript:alert(1)">x</a>',
   '[go](javascript:alert(1))',
   '::div{as="UButton" label="Fake" to="javascript:alert(1)"}',
+  '::div{:style="{\\"position\\":\\"fixed\\"}"}',
+  '::div{v-bind:style="{\\"inset\\":0}"}',
   '<img srcset="data:image/svg+xml,x" src="x">'
 ]
 

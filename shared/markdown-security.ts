@@ -17,8 +17,10 @@ function strip(nodes: unknown[]) {
     const props = node[1]
     if (props && typeof props === 'object' && !Array.isArray(props)) {
       const record = props as Record<string, unknown>
-      for (const key of DROPPED_PROPS) {
-        if (key in record) record[key] = undefined
+      for (const key of Object.keys(record)) {
+        // `:style`/`v-bind:style` reach the renderer as `style`; normalise before filtering.
+        const name = key.replace(/^(:|v-bind:)/, '').toLowerCase()
+        if (DROPPED_PROPS.has(name)) record[key] = undefined
       }
     }
     strip(node.slice(2))
