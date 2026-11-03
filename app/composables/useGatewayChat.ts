@@ -16,23 +16,6 @@ export function useGatewayChat(id: string) {
     }
   })
   const status = computed(() => state.value.status)
-  // One line that says what the turn is doing right now: the tool it is running, or the
-  // phase, plus how many delegated workers are alive.
-  const activity = computed(() => {
-    const working = status.value === 'submitted' || status.value === 'streaming'
-    if (!working && !subagents.value) return null
-    const running = messages.value
-      .flatMap(message => message.parts)
-      .filter(part => part.type === 'data-tool' && part.data.state === 'running')
-      .at(-1)
-    const last = messages.value.at(-1)?.parts.at(-1)
-    const label = running?.type === 'data-tool'
-      ? (running.data.label || running.data.name)
-      : last?.type === 'reasoning'
-        ? 'Thinking'
-        : status.value === 'submitted' ? 'Sending' : 'Working'
-    return { label, subagents: subagents.value }
-  })
   const error = ref<Error>()
   const historyError = ref<Error>()
   const historyPending = ref(!seed)
@@ -40,7 +23,6 @@ export function useGatewayChat(id: string) {
   const model = ref('hermes-agent')
   const controls = shallowRef<ServerRequest[]>([])
   const uncertainPrompt = ref('')
-  const subagents = ref(0)
   const page = shallowRef<HistoryPage | undefined>(seed)
   let runtimeId: string | undefined
   let disposed = false
@@ -100,10 +82,7 @@ export function useGatewayChat(id: string) {
       error.value = undefined
       // A turn that is not running cannot have an unconfirmed outcome left over.
       uncertainPrompt.value = snapshot.running ? (sessionStorage.getItem(pendingKey) ?? '') : ''
-      if (!snapshot.running) {
-        sessionStorage.removeItem(pendingKey)
-        subagents.value = 0
-      }
+      if (!snapshot.running) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
       if (disposed) return
       error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
@@ -198,11 +177,9 @@ export function useGatewayChat(id: string) {
           controls.value = controls.value.filter(control => control.id !== requestId)
           return
         }
-        if (event.type === 'session.info' || event.type === 'session.usage') {
-          const payload = event.payload as { model?: unknown, active_subagents?: unknown, usage?: { active_subagents?: unknown } } | undefined
-          if (typeof payload?.model === 'string') model.value = payload.model
-          const workers = payload?.active_subagents ?? payload?.usage?.active_subagents
-          if (typeof workers === 'number') subagents.value = workers
+        if (event.type === 'session.info') {
+          const info = event.payload as { model?: string } | undefined
+          if (typeof info?.model === 'string') model.value = info.model
           return
         }
         if (event.type === 'session.replay_gap') {
@@ -214,7 +191,6 @@ export function useGatewayChat(id: string) {
         if (event.type === 'error') error.value = new Error(state.value.error)
         if (event.type === 'message.complete') {
           controls.value = []
-          subagents.value = 0
           sessionStorage.removeItem(pendingKey)
           uncertainPrompt.value = ''
           if (state.value.error) error.value = new Error(state.value.error)
@@ -232,5 +208,5 @@ export function useGatewayChat(id: string) {
     unsubscribe()
   })
 
-  return { messages, status, activity, error, historyError, historyPending, page, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry }
 }
