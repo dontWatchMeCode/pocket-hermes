@@ -36,7 +36,8 @@ export default defineNuxtConfig({
     hermesApiServerKey: '',
     // Comma-separated Host allowlist. Empty = loopback only (not access control).
     allowedHosts: '',
-    logFile: '.data/logs/app.log'
+    logFile: '.data/logs/app.log',
+    pinsFile: '.data/pins.json'
   },
 
   routeRules: {

@@ -313,15 +313,17 @@ watch(hasContent, (value) => {
         role="status"
         aria-live="polite"
       >
-        <div class="mx-auto flex w-full max-w-[450px] items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
-          <UIcon name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin text-neutral-400" />
-          <p class="min-w-0 flex-1 truncate text-neutral-300">
+        <div class="mx-auto flex w-full max-w-[450px] items-start gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
+          <UIcon name="i-lucide-loader-circle" class="mt-0.5 size-4 shrink-0 animate-spin text-neutral-400" />
+          <!-- Width stays fixed; long errors wrap and the bar grows in height only. -->
+          <p class="min-w-0 flex-1 whitespace-pre-wrap break-words text-neutral-300">
             {{ mock ? 'Simulated disconnect — nothing was contacted.' : (error?.message ?? 'Reconnecting to the gateway…') }}
           </p>
           <UButton
             size="xs"
             color="neutral"
             variant="soft"
+            class="shrink-0"
             @click="reconnect"
           >
             Reconnect

@@ -89,8 +89,11 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   turn. The flask button beside the model name toggles it; opening it stops the chat subscriber
   and the activity poll, and closing it re-arms both.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
-  Pinning is client-side only (`localStorage: hermes-pinned`): hover a row, click the pin, and it
-  moves to a "Pinned" section above the date groups.
+  Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`, atomic write): hover a
+  row, click the pin, and it moves to a "Pinned" section above the date groups in every browser.
+- A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
+  composer with the real error and a Reconnect button; the bar grows in height, never in width.
+  `?mock=1` has a "Simulate disconnect" toggle for the same state.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and

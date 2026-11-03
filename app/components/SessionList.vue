@@ -1,31 +1,15 @@
 <script setup lang="ts">
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
 import { prefetchChat } from '~/composables/useHistoryCache'
+import { usePins } from '~/composables/usePins'
 
 const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, error?: string }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
 
-const PINNED_KEY = 'hermes-pinned'
 const query = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
-const pinned = ref<string[]>([])
-
-onMounted(() => {
-  try {
-    const stored = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]')
-    if (Array.isArray(stored)) pinned.value = stored.filter((id): id is string => typeof id === 'string')
-  } catch {
-    pinned.value = []
-  }
-})
-
-function togglePin(id: string) {
-  pinned.value = pinned.value.includes(id)
-    ? pinned.value.filter(item => item !== id)
-    : [id, ...pinned.value]
-  localStorage.setItem(PINNED_KEY, JSON.stringify(pinned.value))
-}
+const { pinned, toggle: togglePin } = usePins()
 
 function openSearch() {
   searchOpen.value = true
