@@ -37,7 +37,9 @@ export default defineNuxtConfig({
     // Comma-separated Host allowlist. Empty = loopback only (not access control).
     allowedHosts: '',
     logFile: '.data/logs/app.log',
-    pinsFile: '.data/pins.json'
+    pinsFile: '.data/pins.json',
+    // Design/read-only mode: no sends, no stops, no answers, no pin writes.
+    readonly: false
   },
 
   routeRules: {

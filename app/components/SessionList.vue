@@ -2,6 +2,7 @@
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
 import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
+import { useReadOnly } from '~/composables/useReadOnly'
 
 const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, error?: string }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
@@ -10,6 +11,7 @@ const query = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const { pinned, toggle: togglePin } = usePins()
+const readonly = useReadOnly()
 
 function openSearch() {
   searchOpen.value = true
@@ -141,9 +143,10 @@ function stateLabel(state: string) {
           :class="section.pinned
             ? 'text-(--ui-primary)'
             : 'text-neutral-500 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
-          :aria-label="section.pinned ? 'Unpin chat' : 'Pin chat'"
-          :title="section.pinned ? 'Unpin chat' : 'Pin chat'"
-          @click.stop="togglePin(session.id)"
+          :aria-label="readonly ? 'Pins are disabled in read-only mode' : (section.pinned ? 'Unpin chat' : 'Pin chat')"
+          :title="readonly ? 'Pins are disabled in read-only mode' : (section.pinned ? 'Unpin chat' : 'Pin chat')"
+          :disabled="readonly"
+          @click.stop="!readonly && togglePin(session.id)"
         >
           <UIcon name="i-lucide-pin" class="size-3.5" />
         </button>

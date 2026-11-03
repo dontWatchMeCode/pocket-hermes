@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnection'
+import { useReadOnly } from '~/composables/useReadOnly'
 
 const input = ref('')
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const creating = ref(false)
+const readonly = useReadOnly()
 const error = ref('')
 let requestId: string | undefined
 
 async function submit() {
   const text = input.value.trim()
-  if (!text || creating.value) return
+  if (!text || creating.value || readonly.value) return
   creating.value = true
   error.value = ''
   requestId ??= randomId()
@@ -40,8 +42,8 @@ async function submit() {
     <ChatComposer
       v-model="input"
       :status="creating ? 'submitted' : 'ready'"
-      :disabled="creating"
-      placeholder="Ask Hermes anything…"
+      :disabled="creating || readonly"
+      :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
       @submit="submit"
     />
     <p v-if="error" class="px-4 pb-3 text-center text-sm text-(--ui-error)" role="alert">

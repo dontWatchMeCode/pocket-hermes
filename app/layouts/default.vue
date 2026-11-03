@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const { groups, error: sessionsError } = useSessions()
 const { statuses } = useActiveSessions()
+const readonly = useReadOnly()
 const route = useRoute()
 const drawerOpen = ref(false)
 
@@ -26,8 +27,11 @@ watch(() => route.fullPath, () => {
     <aside
       class="hidden w-64 shrink-0 flex-col border-r border-(--ui-border) pt-4 md:flex"
     >
-      <div class="px-4 pb-3 text-sm font-semibold tracking-tight">
+      <div class="flex items-center gap-2 px-4 pb-3 text-sm font-semibold tracking-tight">
         Hermes
+        <span v-if="readonly" class="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
+          read-only
+        </span>
       </div>
       <SessionList
         :groups="groups"

@@ -91,6 +91,10 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`, atomic write): hover a
   row, click the pin, and it moves to a "Pinned" section above the date groups in every browser.
+- `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
+  `session.create`, `session.interrupt`, `clarify.lock` and pin writes, the composer/Stop/answer
+  controls are disabled, and the sidebar shows a read-only badge. Reads, live events and mock mode
+  still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
   composer with the real error and a Reconnect button; the bar grows in height, never in width.
   `?mock=1` has a "Simulate disconnect" toggle for the same state.

@@ -4,10 +4,12 @@ import type { HistoryPage } from '~~/shared/chat'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { mockApproval, mockMessages, mockQuestion, mockRunning } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
+import { useReadOnly } from '~/composables/useReadOnly'
 
 const route = useRoute()
 const id = route.params.id as string
 const mock = computed(() => route.query.mock === '1')
+const readonly = useReadOnly()
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const input = ref('')
 const viewport = ref<HTMLElement>()
@@ -162,6 +164,10 @@ const title = computed(() => sessions.value?.find(session => session.id === id)?
 function submit() {
   const text = input.value.trim()
   if (!text) return
+  if (readonly.value && !mock.value) {
+    input.value = text
+    return
+  }
   followBottom.value = true
   input.value = ''
   if (mock.value) {
@@ -347,7 +353,7 @@ watch(hasContent, (value) => {
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
         :controls="viewControls"
-        :disabled="mock ? false : !attached"
+        :disabled="readonly || (mock ? false : !attached)"
         @approve="onApprove"
         @answer="onAnswer"
       />
@@ -397,8 +403,9 @@ watch(hasContent, (value) => {
 
     <ChatComposer
       v-model="input"
+      :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
-      :disabled="mock ? false : (!attached || historyPending)"
+      :disabled="readonly || (mock ? false : (!attached || historyPending))"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
     />

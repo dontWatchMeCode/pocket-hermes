@@ -2,6 +2,10 @@ import { gatewayAuthenticator } from '../../utils/gateway-auth'
 import { gatewayRequest } from '../../utils/gateway-policy'
 import { originAllowed } from '../../utils/host'
 import { requestAllowed } from '../../utils/request-limit'
+import { isReadOnly } from '../../utils/readonly'
+
+// Methods that change state on the box. Read-only mode answers them without forwarding.
+const MUTATIONS = new Set(['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock'])
 
 let authenticate: ReturnType<typeof gatewayAuthenticator> | undefined
 const connections = new Map<string, {
@@ -117,6 +121,13 @@ export default defineWebSocketHandler({
       }
       let value = parsed as Record<string, unknown>
       try {
+        if (typeof value.method === 'string' && MUTATIONS.has(value.method) && isReadOnly()) {
+          const id = value.id
+          if (typeof id === 'string' || typeof id === 'number') {
+            peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message: 'Read-only mode: the gateway is not writable' } }))
+          }
+          return
+        }
         if (!value.method) {
           if (value.jsonrpc !== '2.0' || typeof value.id !== 'string' || !connection.requests.delete(value.id)
             || Object.keys(value).some(key => !['jsonrpc', 'id', 'result', 'error'].includes(key))
