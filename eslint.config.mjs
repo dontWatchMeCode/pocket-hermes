@@ -29,7 +29,7 @@ export default withNuxt(
     },
     rules: {
       // no-scrollbar is declared in app/assets/css/main.css by hand.
-      'better-tailwindcss/no-unknown-classes': ['error', { ignore: ['^dot-pattern$', '^no-scrollbar$'] }]
+      'better-tailwindcss/no-unknown-classes': ['error', { ignore: ['^dot-pattern$', '^no-scrollbar$', '^chat-parts$', '^chat-part$'] }]
     }
   }
 )

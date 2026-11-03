@@ -43,3 +43,32 @@ html.dark .shiki span {
     display: none;
   }
 }
+
+/*
+ * Transcript rhythm: reasoning + tool calls are one tight activity block, the answer and the
+ * next prompt get room. Overrides the component theme's uniform `space-y-4` / `pb-8`.
+ */
+.chat-parts {
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-parts > .chat-part + .chat-part {
+  margin-top: 0.1875rem;
+}
+
+.chat-parts > .chat-part[data-part="answer"] {
+  margin-top: 1rem;
+}
+
+.chat-parts > .chat-part[data-part="prompt"] {
+  margin-top: 0;
+}
+
+[data-role="assistant"] [data-slot="container"] {
+  padding-bottom: 0.875rem;
+}
+
+[data-role="user"] [data-slot="container"] {
+  padding-bottom: 1.5rem;
+}
