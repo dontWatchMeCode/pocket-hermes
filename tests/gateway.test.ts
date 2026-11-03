@@ -56,6 +56,10 @@ test('gateway proxy enforces same-origin, expected host and a closed RPC surface
   assert.equal(hostAllowed(new Headers({ host: 'pwa.test:8443' }), 'pwa.test'), true)
   assert.equal(hostAllowed(new Headers({ host: 'pwa.test:8443' }), ''), false)
   assert.equal(hostAllowed(new Headers({ host: 'localhost:3010' }), ''), true)
+  // A proxy that appends the default port must not 403 the upgrade.
+  assert.equal(originAllowed(new Headers({ host: 'pwa.test:443', origin: 'https://pwa.test' }), 'pwa.test'), true)
+  // Userinfo in Host is never loopback.
+  assert.equal(hostAllowed(new Headers({ host: 'evil@localhost:3010' }), ''), false)
   const frame = { jsonrpc: '2.0', id: '1', method: 'prompt.submit', params: { session_id: 'runtime', text: 'hello' } }
   assert.equal(gatewayRequest(frame).method, 'prompt.submit')
   assert.throws(() => gatewayRequest({ ...frame, method: 'shell.exec' }))

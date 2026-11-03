@@ -46,21 +46,29 @@ export default defineWebSocketHandler({
         if (connection.closed || typeof event.data !== 'string') return
         // A tool result can legitimately be large; the phone does not need more than this
         // in one frame, and buffering unbounded frames in Nitro is worse than dropping one.
-        if (event.data.length > MAX_BYTES) {
-          peer.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: {
-            type: 'error', session_id: null, payload: { message: 'A gateway frame was too large to relay.' }
-          } }))
+        if (Buffer.byteLength(event.data) > MAX_BYTES) {
+          // A dropped *response* must still settle the client call that waits for it,
+          // otherwise the UI silently times out.
+          let id: unknown
+          try {
+            const dropped = JSON.parse(event.data)
+            if (!dropped.method) id = dropped.id
+          } catch { /* not parseable; nothing to settle */ }
+          peer.send(JSON.stringify(typeof id === 'string' || typeof id === 'number'
+            ? { jsonrpc: '2.0', id, error: { code: -32000, message: 'Gateway response exceeded the relay limit' } }
+            : { jsonrpc: '2.0', method: 'event', params: { type: 'error', session_id: null, payload: { message: 'A gateway frame was too large to relay.' } } }))
           return
         }
         // Remember server-request ownership; arbitrary client responses cannot become RPCs.
+        const remember = (requestId: string) => {
+          connection.requests.add(requestId)
+          while (connection.requests.size > 512) connection.requests.delete(connection.requests.values().next().value!)
+        }
         try {
           const frame = JSON.parse(event.data)
-          if (typeof frame.id === 'string' && frame.method && frame.method !== 'event') {
-            connection.requests.add(frame.id)
-            while (connection.requests.size > 512) connection.requests.delete(connection.requests.values().next().value!)
-          }
+          if (typeof frame.id === 'string' && frame.method && frame.method !== 'event') remember(frame.id)
           for (const entry of frame.result?.open_requests ?? []) {
-            if (typeof entry.id === 'string') connection.requests.add(entry.id)
+            if (typeof entry.id === 'string') remember(entry.id)
           }
         } catch { return }
         peer.send(event.data)
