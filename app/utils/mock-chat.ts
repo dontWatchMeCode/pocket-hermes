@@ -22,7 +22,8 @@ const markdown = [
   'Trailing paragraph so the block spacing is visible.'
 ].join('\n')
 
-const runningTurn = (): ChatMessage[] => [
+/** Just the running turn, so it can be appended to any fixture. */
+export const mockRunningTurn = (): ChatMessage[] => [
   {
     id: `mock-user-${Date.now()}`,
     role: 'user',
@@ -92,7 +93,7 @@ export function mockMessages(): ChatMessage[] {
 
 /** A running turn appended to the transcript, so follow-scroll and growth can be judged. */
 export function mockRunning(): ChatMessage[] {
-  return [...mockMessages(), ...runningTurn()]
+  return [...mockMessages(), ...mockRunningTurn()]
 }
 
 /** Many turns, to judge scroll, sticky composer overlap and the "Load older" rhythm. */

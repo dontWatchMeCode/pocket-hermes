@@ -2,7 +2,7 @@
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
 import { transcriptState } from '~~/shared/gateway-transcript'
-import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunning } from '~/utils/mock-chat'
+import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
 import { useReadOnly } from '~/composables/useReadOnly'
 
@@ -111,8 +111,15 @@ function toggleWorking() {
     stopMockWorking()
     return
   }
-  // Append a running turn under the history: follow-scroll and growth need the tail.
-  mockState.value = { ...transcriptState(mockRunning()), status: 'streaming' }
+  // Append under whatever is on screen (fixtures, a long transcript, an answered question)
+  // so follow-scroll and growth can be judged against real context.
+  mockState.value = {
+    ...mockState.value,
+    status: 'streaming',
+    messages: [...mockState.value.messages, ...mockRunningTurn()]
+  }
+  followBottom.value = true
+  void scrollTranscriptToBottom()
   setSessionActivity(id, 'working')
   startStream()
 }
@@ -151,6 +158,7 @@ const mockActions = computed(() => [
     icon: 'i-lucide-rows-3',
     label: 'Long transcript',
     active: false,
+    toggle: false,
     run: toggleLongTranscript
   },
   {
@@ -158,6 +166,7 @@ const mockActions = computed(() => [
     icon: 'i-lucide-square-dashed',
     label: 'Empty conversation',
     active: false,
+    toggle: false,
     run: clearMock
   }
 ])
@@ -198,8 +207,17 @@ function onApprove(control: ServerRequest, choice: string) {
   else approve(control, choice)
 }
 function onAnswer(control: ServerRequest, qid: string, value: string | null) {
-  if (mock.value) mockControls.value = mockControls.value.filter(item => item !== control)
-  else void answer(control, qid, value)
+  if (!mock.value) {
+    void answer(control, qid, value)
+    return
+  }
+  // Mirror the real flow: the card survives until its last question is answered.
+  const questions = Array.isArray(control.params.questions)
+    ? control.params.questions.filter((question: { qid?: string }) => question.qid !== qid)
+    : []
+  mockControls.value = questions.length
+    ? mockControls.value.map(item => item === control ? { ...control, params: { ...control.params, questions } } : item)
+    : mockControls.value.filter(item => item !== control)
 }
 
 const hasContent = computed(() =>
@@ -424,7 +442,7 @@ watch(hasContent, (value) => {
             </Suspense>
           </div>
 
-          <div v-else-if="historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
+          <div v-else-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             Could not load this conversation — the gateway did not answer.
             <button type="button" class="underline" @click="retry">
               Retry
@@ -518,11 +536,11 @@ watch(hasContent, (value) => {
               :key="action.id"
               type="button"
               class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-300 transition-colors hover:bg-white/5 hover:text-white"
-              :aria-pressed="action.active"
+              :aria-pressed="action.toggle === false ? undefined : action.active"
               @click="action.run"
             >
               <UIcon :name="action.icon" class="size-4 shrink-0 text-neutral-400" />
-              <span class="min-w-0 flex-1 truncate">{{ action.label }}</span>
+              <span class="min-w-0 flex-1 whitespace-normal break-words">{{ action.label }}</span>
               <UIcon v-if="action.active" name="i-lucide-check" class="size-4 shrink-0 text-(--ui-primary)" />
             </button>
           </div>
