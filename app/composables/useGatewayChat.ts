@@ -1,9 +1,10 @@
 import type { SessionResumeResult } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
-import { applyGatewayEvent, transcriptState, type TranscriptState } from '~~/shared/gateway-transcript'
+import { afterAnswer } from '~~/shared/clarify'
+import { applyGatewayEvent, transcriptState } from '~~/shared/gateway-transcript'
 import type { ChatMessage, HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
-import { ensureGateway, gatewayConnected, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
+import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory } from './useHistoryCache'
 import { setSessionActivity } from './useActiveSessions'
 
@@ -20,12 +21,15 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   const error = ref<Error>()
   const historyError = ref<Error>()
   const historyPending = ref(!seed)
-  const connected = ref(false)
   /** Attached to *this* session: the socket being up is not enough to send. */
   const attached = ref(false)
+  // The bar is for a socket that dropped, not for the first paint before it connects.
+  const attachedOnce = ref(false)
   const model = ref('hermes-agent')
   const controls = shallowRef<ServerRequest[]>([])
   const uncertainPrompt = ref('')
+  // One lock at a time: a double tap must not race two answers for the same card.
+  const answering = ref(false)
   const page = shallowRef<HistoryPage | undefined>(seed)
   let runtimeId: string | undefined
   let disposed = false
@@ -33,6 +37,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let hydrating = true
   let started = false
   let attachGeneration = 0
+  let pendingAttach = false
   let buffered: Parameters<typeof applyGatewayEvent>[1][] = []
   let unsubscribe = () => {}
   const pendingKey = `hermes-pending-${id}`
@@ -81,6 +86,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (stale()) return
       runtimeId = snapshot.session_id
       if (!runtimeId) throw new Error('Gateway returned no runtime session id')
+      // Requests replayed before the resume answer are already in `controls`; anything from
+      // the previous chat this socket stayed attached to does not belong on this one.
+      controls.value = controls.value.filter(control => [id, runtimeId].includes(String(control.params.session_id ?? '')))
       model.value = String(snapshot.info?.model ?? 'hermes-agent')
       await loadHistory()
       if (stale()) return
@@ -101,10 +109,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         }
       }
       attached.value = true
-      connected.value = true
+      attachedOnce.value = true
       hydrating = false
-      flushBuffer()
       error.value = undefined
+      flushBuffer()
       // A turn that is not running cannot have an unconfirmed outcome left over.
       uncertainPrompt.value = snapshot.running ? (sessionStorage.getItem(pendingKey) ?? '') : ''
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
@@ -114,33 +122,49 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       attached.value = false
       flushBuffer()
       error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
-      if (!page.value) {
-        historyPending.value = false
-        historyError.value = error.value
-      }
+      // Never leave the "Loading conversation…" overlay up when the attach failed. An empty
+      // page has nothing to protect, so the history panel can carry the error there too.
+      historyPending.value = false
+      if (!page.value || !page.value.messages.length) historyError.value = error.value
     } finally {
+      // `attach` is serialised by `attaching`, so there is never a second run to protect:
+      // a generation bump must release the latch or the chat can never attach again.
       attaching = false
+      if (generation !== attachGeneration) {
+        hydrating = false
+        buffered = []
+      }
+      const queued = pendingAttach
+      pendingAttach = false
+      if (queued && !disposed && started && toValue(enabled)) void attach()
     }
   }
 
   function onState(connection: 'connected' | 'disconnected') {
+    // (attach-generation bumps happen in the disconnected branch below)
     if (connection === 'disconnected') {
-      connected.value = false
+      // Bump first: an attach that was mid-flight must not come back and claim a dead socket.
+      attachGeneration++
       attached.value = false
       runtimeId = undefined
-      controls.value = []
+      // Keep the cards mounted so half-typed clarify answers survive the reconnect.
       setSessionActivity(id, null)
-      if (!disposed) error.value = new Error('Gateway disconnected. Reconnecting; accepted work may still be running.')
+      if (!disposed) {
+        error.value = new Error(gatewayCloseReason() || 'Gateway disconnected. Reconnecting; accepted work may still be running.')
+      }
       return
     }
-    connected.value = gatewayConnected()
+    if (attaching) {
+      pendingAttach = true
+      return
+    }
     void attach()
   }
 
   function onRequest(request: ServerRequest) {
     if (!['approval', 'clarify'].includes(request.method)) return false
     const sessionId = String(request.params.session_id ?? '')
-    if (sessionId !== id && sessionId !== runtimeId) {
+    if (runtimeId && sessionId !== id && sessionId !== runtimeId) {
       // Another chat's prompt: abstain without answering it for the agent. `decline` is a
       // distinct code the backend counts as "no window here shows this", not as an answer;
       // before `client.capabilities` lands it sends nothing, so fall through to the channel's
@@ -153,7 +177,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   function onEvent(event: Parameters<typeof applyGatewayEvent>[1]) {
-    if (event.session_id !== runtimeId && event.session_id !== id) return
+    if (event.type !== 'error' && event.session_id !== runtimeId && event.session_id !== id) return
     if (event.type === 'request.cancel') {
       const requestId = (event.payload as { id?: string } | undefined)?.id
       controls.value = controls.value.filter(control => control.id !== requestId)
@@ -180,7 +204,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       controls.value = []
       sessionStorage.removeItem(pendingKey)
       uncertainPrompt.value = ''
-      setSessionActivity(id, 'idle')
+      setSessionActivity(id, null)
       void refreshNuxtData('sessions')
     }
     if (event.type === 'session.title') void refreshNuxtData('sessions')
@@ -247,20 +271,34 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   async function answer(control: ServerRequest, qid: string, value: string | null) {
-    if (!controls.value.includes(control)) return
+    if (!controls.value.includes(control) || answering.value) return
+    answering.value = true
     try {
       const result = await gatewayRequest<{ remaining?: string[], status?: string }>('clarify.lock', { request_id: control.id, question_id: qid, answer: value })
-      const questions = control.params.questions
-      // Only an expired lock or an explicitly empty `remaining` means the batch is done; a
-      // missing field keeps the card so the remaining questions can still be answered.
-      const done = result.status === 'expired' || (Array.isArray(result.remaining) && result.remaining.length === 0)
-      if (done) controls.value = controls.value.filter(request => request !== control)
-      else if (Array.isArray(result.remaining) && Array.isArray(questions)) {
-        controls.value = controls.value.map(request => request === control
-          ? { ...request, params: { ...request.params, questions: questions.filter(question => result.remaining?.includes(question.qid)) } }
-          : request)
-      }
-    } catch { error.value = new Error('Question could not be answered. It may have expired; reconnect to refresh.') }
+      const remaining = Array.isArray(result.remaining) ? result.remaining : null
+      const { questions: keep, done } = afterAnswer(
+        control.params.questions,
+        qid,
+        remaining,
+        result.status === 'expired'
+      )
+      controls.value = done
+        ? controls.value.filter(request => request.id !== control.id)
+        : controls.value.map(request => request.id === control.id
+            ? {
+                ...request,
+                params: {
+                  ...request.params,
+                  questions: keep,
+                  // Locked answers survive a replay, so the card cannot ask again.
+                  answers: { ...(request.params.answers as object ?? {}), [qid]: value }
+                }
+              }
+            : request)
+    } catch {
+      error.value = new Error('Question could not be answered. It may have expired; reconnect to refresh.')
+    }
+    answering.value = false
   }
 
   function retry() {
@@ -291,5 +329,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { state: state as unknown as { value: TranscriptState }, messages, status, error, historyError, historyPending, page, connected, attached, model, controls, uncertainPrompt, sendMessage, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, answering, attachedOnce, sendMessage, stop: interrupt, approve, answer, retry }
 }

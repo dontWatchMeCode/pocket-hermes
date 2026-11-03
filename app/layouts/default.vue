@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { resumeGateway, suspendGateway } from '~/composables/useGatewayConnection'
+
 const { groups, error: sessionsError } = useSessions()
 const { statuses } = useActiveSessions()
 const readonly = useReadOnly()
@@ -33,6 +35,13 @@ function toggleMock() {
 watch(() => route.fullPath, () => {
   drawerOpen.value = false
 })
+
+// One owner for the mock promise, outside the page instance: leaving `?mock=1` by the back
+// button, a deep link or a PWA relaunch must hand the socket back as well.
+watch(() => mock.value, (on) => {
+  if (on) suspendGateway()
+  else resumeGateway()
+}, { immediate: true })
 </script>
 
 <template>

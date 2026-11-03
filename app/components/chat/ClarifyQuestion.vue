@@ -1,10 +1,5 @@
 <script setup lang="ts">
-interface Question {
-  qid: string
-  question: string
-  choices?: string[]
-  multi_select?: boolean
-}
+import type { Question } from '~~/shared/clarify'
 
 const props = defineProps<{ question: Question, disabled: boolean }>()
 const emit = defineEmits<{ answer: [qid: string, value: string | null] }>()

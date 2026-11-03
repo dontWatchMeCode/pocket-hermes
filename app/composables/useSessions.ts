@@ -29,11 +29,25 @@ function bucketFor(updatedAt: number, startOfToday: number, now: number): string
   return 'older'
 }
 
+let watchingMockExit = false
+
 export function useSessions() {
+  // Mock mode is a promise that no request leaves the page; the sidebar can be empty there.
+  const route = useRoute()
+  const mock = computed(() => route.query.mock === '1')
   const { data, refresh, pending, error } = useFetch<SessionSummary[]>('/api/sessions', {
     key: 'sessions',
-    default: () => []
+    default: () => [],
+    immediate: !mock.value
   })
+  // Coming back from `?mock=1` must populate the list it skipped. One watcher for the
+  // shared key, whichever component mounted first.
+  if (!watchingMockExit) {
+    watchingMockExit = true
+    watch(() => mock.value, (value) => {
+      if (!value) void refresh()
+    })
+  }
 
   const groups = computed<SessionGroup[]>(() => {
     const now = Date.now()

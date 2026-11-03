@@ -1,5 +1,5 @@
 import type { LiveSessionStatus, SessionActiveListResult } from '~~/third_party/hermes/gateway-contract.generated'
-import { mergeActivity as merge, withActivity } from '~~/shared/activity'
+import { mergeActivity, withActivity } from '~~/shared/activity'
 import { gatewayConnected, gatewayReconnecting, gatewayRequest } from './useGatewayConnection'
 
 const POLL_MS = 2500
@@ -11,8 +11,6 @@ const local = ref<Record<string, LiveSessionStatus>>({})
 export function setSessionActivity(id: string, status: LiveSessionStatus | null) {
   local.value = withActivity(local.value, id, status)
 }
-
-export const mergeActivity = merge
 
 /**
  * Which live sessions are busy. The sidebar only knows sessions by their stored id, so the

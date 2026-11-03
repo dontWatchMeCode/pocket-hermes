@@ -1,4 +1,5 @@
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
+import { randomId } from '../../shared/ids.ts'
 import type { ChatMessage } from '~~/shared/chat'
 
 const markdown = [
@@ -25,12 +26,12 @@ const markdown = [
 /** Just the running turn, so it can be appended to any fixture. */
 export const mockRunningTurn = (): ChatMessage[] => [
   {
-    id: `mock-user-${Date.now()}`,
+    id: `mock-user-${randomId()}`,
     role: 'user',
     parts: [{ type: 'text', text: 'Run it again, and keep me posted.' }]
   },
   {
-    id: `mock-assistant-${Date.now()}`,
+    id: `mock-assistant-${randomId()}`,
     role: 'assistant',
     parts: [
       { type: 'reasoning', text: 'Working on it.', state: 'streaming' },

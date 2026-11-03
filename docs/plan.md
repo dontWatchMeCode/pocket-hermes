@@ -66,7 +66,7 @@ profile switching, artifacts/files browser.
    gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
    the header only displays the model reported by `session.info`.
 
-## Status (updated on top of 653a306)
+## Status (updated on top of 4cca8f3)
 
 The client now speaks Hermes Desktop's canonical JSON-RPC over `/api/ws`, through a Nitro
 WebSocket proxy at `/api/gateway`.
@@ -86,28 +86,42 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - `?mock=1` on any chat opens the mock transcript (`app/utils/mock-chat.ts`): fixtures for
   markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
   a "Simulate working" toggle that drives the composer and the sidebar spinner without a gateway
-  turn. The flask button beside the model name toggles it; opening it stops the chat subscriber
-  and the activity poll, and closing it re-arms both.
+  turn. The flask button beside the model name toggles it; opening it suspends the shared socket
+  (no dialing, heartbeat or reconnect), skips the sessions fetch and the activity poll, and
+  closing it — by the button, the back button or a fresh URL — re-arms all three.
+- Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
+  `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
+  small prop filter that drops `as`, `style`, `srcset` and `poster`.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
-  Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`, atomic write): hover a
-  row, click the pin, and it moves to a "Pinned" section above the date groups in every browser.
+  Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
+  pin, and it moves to a "Pinned" section above the date groups in every browser.
+  `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
+  temp file per save and a 2 KB body cap, so a stale browser cannot drop another client's pins;
+  a corrupt file is renamed to `.corrupt` rather than overwritten.
 - `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
-  `session.create`, `session.interrupt`, `clarify.lock` and pin writes, the composer/Stop/answer
-  controls are disabled, and the sidebar shows a read-only badge. Reads, live events and mock mode
-  still work.
+  `session.create`, `session.interrupt`, `clarify.lock`, every approval/answer frame and pin
+  writes; the composer/Stop/answer controls are disabled, and the sidebar shows a read-only badge.
+  Reads, live events and mock mode still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
-  composer with the real error and a Reconnect button; the bar grows in height, never in width.
-  `?mock=1` has a "Simulate disconnect" toggle for the same state.
+  composer with the real error — close code and reason included — and a Reconnect button; the
+  bar grows in height, never in width. It appears only after a first successful attach
+  (`attachedOnce`), so a cold start does not flash it, and while attached the same error is
+  printed above the prompts. `?mock=1` has a "Simulate disconnect" toggle for the same state.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
-  inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
+  inline (`respond` for approvals, `clarify.lock` with `question_id` for questions). A batch
+  shows one question at a time and ignores a second answer while one is in flight; questions
+  already locked elsewhere (replayed `answers`) stay hidden, and a request replayed during
+  resume is accepted and then pruned to the attached session (`shared/clarify.ts`).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
   an unconfirmed submit is surfaced as uncertain and never retried automatically. The backoff
   ladder resets only after a socket stayed open long enough (`isStableOpen`, 5 s), so an
-  accept-then-close proxy cannot turn into a redial storm.
-- `attached` (this session resumed), not `connected` (socket up), gates sending, the composer
-  and the pending-prompt handoff. A refused send puts the text back in the composer; the pending
-  prompt is `{ id, text }` and is consumed only by its own chat.
+  accept-then-close proxy cannot turn into a redial storm, and a dial that reports both `error`
+  and `closed` counts as one step.
+- `attached` (this session resumed) gates sending, the composer and the pending-prompt handoff.
+  A generation bump releases the attach latch and a connect that lands mid-attach is queued for
+  one more run, so a chat cannot wedge on a stale attach. A refused send puts the text back in
+  the composer; the pending prompt is `{ id, text }` and is consumed only by its own chat.
 - Frames that arrive while the history snapshot is rebuilt are buffered and applied in order
   afterwards; the buffer is reset at snapshot time. The reducer tracks
   `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a part's head and a real gap is
@@ -152,10 +166,12 @@ not reaching the request no longer apply.
   `NUXT_ALLOWED_HOSTS` as host or hostname. An empty list therefore means loopback only, which
   is what closes DNS rebinding. It is not access control: the app has no login, so bind to
   loopback and put `tailscale serve` in front.
-- `server/middleware/guard.ts` applies it to every request and bounds `/api/log`: a declared
-  body over 2 MB is refused up front, 60 requests per IP per minute, and the route itself reads
-  at most 64 KB from the stream for chunked bodies that declare nothing.
-- `/api/gateway` answers an invalid or rate-limited client frame with a JSON-RPC `-32602`
+- `server/middleware/guard.ts` applies it to every request: a declared body over 64 KB is
+  refused up front, and mutating requests must come from a page this server served (same
+  `Origin` rule as the WebSocket upgrade). `/api/log` adds 60 requests per IP per minute, and
+  every route that parses JSON reads a capped stream (`readJsonLimited`), so a chunked body
+  cannot grow memory past its own limit.
+- `/api/gateway` answers an invalid or rate-limited client frame with a JSON-RPC `-32001`
   instead of closing the socket, so one bad request does not cost the event stream. Upstream
   frames over 2 MB (by bytes) are dropped, but a dropped response still sends an error that
   settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
@@ -180,11 +196,13 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs nineteen Node built-in tests in three files: history mapping/pagination
+- `pnpm test` runs 32 Node built-in tests in five files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
-  (`tests/gateway.test.ts`), and the regression set — UUID fallback without `randomUUID`,
-  segment offsets and gap errors, resume-snapshot sealing, activity overrides
-  (`tests/regressions.test.ts`).
+  (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
+  segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
+  (`tests/regressions.test.ts`), clarify progress plus the shared session-id/pin grammar
+  (`tests/clarify.test.ts`), and the markdown sanitizer run against the real parser
+  (`tests/markdown.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
@@ -200,11 +218,13 @@ pnpm dev --port 3010        # http://127.0.0.1:3010
 pnpm build && PORT=3020 node .output/server/index.mjs
 ```
 
-Both credentials are read server-side only. `.env` is gitignored. The server reads six names:
+Both credentials are read server-side only. `.env` is gitignored. The server reads nine names:
 `NUXT_HERMES_BASE_URL` (API server), `NUXT_HERMES_API_SERVER_KEY`, `NUXT_HERMES_DASHBOARD_URL`
 (Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`),
-`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, and
-`NUXT_ALLOWED_HOSTS` (empty = loopback only). `.env.example` lists all six.
+`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`,
+`NUXT_ALLOWED_HOSTS` (empty = loopback only), `NUXT_READONLY` (viewer mode),
+`NUXT_LOG_FILE` (default `.data/logs/app.log`) and `NUXT_PINS_FILE`
+(default `.data/pins.json`). `.env.example` lists all nine.
 
 Errors are appended to `.data/logs/app.log` as JSON lines (rotated to `app.log.1` at 2 MB):
 `ts`, `source`, `message` plus `level`, `status`, `stack`, `path`, `method` where the source
@@ -233,7 +253,8 @@ logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
    `Origin`, the same Host rule as the HTTP guard applies (loopback, else `NUXT_ALLOWED_HOSTS`;
    empty = loopback only, and it is not access control), payloads and per-IP connect/submit
    rates are capped, and a JSON-RPC response is forwarded only when it answers a server request
-   the browser was actually given. A refused frame is answered with `-32602` and the stream
+   the browser was actually given. In read-only mode those answers are refused too, so a
+   viewer cannot approve a tool call. A refused frame is answered with `-32001` and the stream
    stays open; an oversized upstream frame is dropped with an error that settles the waiting
    call.
 7. **Credentials stay server-side.** Login cookie and ticket live in the Nitro process; the

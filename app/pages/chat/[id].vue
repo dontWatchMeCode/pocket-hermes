@@ -22,7 +22,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, answering, attachedOnce, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
@@ -177,6 +177,7 @@ const mockBusyState = computed(() =>
 
 function toggleLongTranscript() {
   stopMockWorking()
+  mockControls.value = []
   mockState.value = transcriptState(mockLongTranscript())
   followBottom.value = true
   void scrollTranscriptToBottom()
@@ -184,6 +185,7 @@ function toggleLongTranscript() {
 
 function clearMock() {
   stopMockWorking()
+  mockControls.value = []
   mockState.value = transcriptState()
   followBottom.value = true
 }
@@ -251,7 +253,7 @@ async function revealHistory() {
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 // The transcript is on screen but the socket is not attached: fade it, float the bar.
 // In mock mode a toggle drives the same state so it can be checked without killing anything.
-const stale = computed(() => hasContent.value && (mock.value ? mockDisconnected.value : !attached.value))
+const stale = computed(() => mock.value ? mockDisconnected.value : !attached.value && attachedOnce)
 
 async function loadOlder() {
   if (mock.value) return
@@ -308,10 +310,7 @@ const title = computed(() => sessions.value?.find(session => session.id === id)?
 function submit() {
   const text = input.value.trim()
   if (!text) return
-  if (readonly.value && !mock.value) {
-    input.value = text
-    return
-  }
+  if (readonly.value && !mock.value) return
   followBottom.value = true
   input.value = ''
   if (mock.value) {
@@ -325,10 +324,7 @@ function submit() {
     }
     return
   }
-  if (!attached.value) {
-    input.value = text
-    return
-  }
+  if (!attached.value) return
   void sendMessage({ text }).then((sent) => {
     // Never lose typed text to a refusal (still attaching, busy, unconfirmed).
     if (!sent) input.value = text
@@ -356,11 +352,13 @@ onMounted(() => {
   if (transcript.value) observer.observe(transcript.value)
   onBeforeUnmount(() => {
     observer.disconnect()
-    if (mock.value) setSessionActivity(id, 'idle')
+    if (mock.value) setSessionActivity(id, null)
   })
 })
 
-watch(mock, (value) => {
+watch(() => mock.value, (value) => {
+  // The socket itself is suspended by the layout, which outlives this page.
+  if (value) mockDisconnected.value = false
   if (value && mockWorking.value) {
     setSessionActivity(id, 'working')
     startStream()
@@ -372,7 +370,7 @@ watch(mock, (value) => {
     void scrollTranscriptToBottom()
   }
   if (!value) setSessionActivity(id, null)
-})
+}, { immediate: true })
 
 // The mock transcript paints synchronously; nothing to measure under a spinner.
 watch(hasContent, (value) => {
@@ -502,10 +500,13 @@ watch(hasContent, (value) => {
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
         :controls="viewControls"
-        :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached)"
+        :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached) || answering"
         @approve="onApprove"
         @answer="onAnswer"
       />
+      <p v-if="!mock && error && !stale && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
+        {{ error.message }}
+      </p>
       <p v-if="!mock && uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
         A previous submission could not be confirmed. Check history before sending it again.
         <button type="button" class="underline" @click="input = uncertainPrompt">

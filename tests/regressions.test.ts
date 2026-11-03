@@ -124,3 +124,12 @@ test('activity overrides are removed, not left to shadow the poll', () => {
   local = withActivity(local, 'b', null)
   assert.deepEqual(mergeActivity({ a: 'idle', b: 'idle' }, local), { a: 'idle', b: 'idle' })
 })
+
+test('an empty delta after completion does not open a stray assistant bubble', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.start', session_id: 's' })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'hi', offset: 0, segment: 0 } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: '', status: 'complete' } })
+  const before = state.messages.length
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: '', offset: 0, segment: 1 } })
+  assert.equal(state.messages.length, before)
+})

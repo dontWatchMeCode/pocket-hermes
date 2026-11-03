@@ -1,3 +1,4 @@
+import security from '@comark/nuxt/plugins/security'
 import shiki from '@comark/nuxt/plugins/shiki'
 import html from '@shikijs/langs/html'
 import css from '@shikijs/langs/css'
@@ -17,17 +18,18 @@ import dockerfile from '@shikijs/langs/dockerfile'
 import xml from '@shikijs/langs/xml'
 import toml from '@shikijs/langs/toml'
 import graphql from '@shikijs/langs/graphql'
-import SourceLink from './SourceLink.vue'
+import { markdownPropFilter, markdownSecurityOptions } from '~~/shared/markdown-security'
 
 export default defineMarkdownComponent({
   name: 'ChatComark',
   plugins: [
+    // Assistant text is model output and may echo injected tool results, so raw HTML is
+    // filtered: no active tags, no event handlers, no javascript: or data: URLs.
+    security(markdownSecurityOptions),
+    markdownPropFilter,
     shiki({
       languages: [html, css, python, sql, go, rust, java, c, cpp, ruby, php, swift, kotlin, diff, dockerfile, xml, toml, graphql]
     })
   ],
-  components: {
-    'source-link': SourceLink
-  },
   class: '*:first:mt-0 *:last:mb-0'
 })

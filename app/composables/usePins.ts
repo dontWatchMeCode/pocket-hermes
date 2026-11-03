@@ -1,13 +1,10 @@
 const pinned = () => useState<string[]>('pinnedChats', () => [])
 let loading: Promise<void> | undefined
-let loaded = false
 
 async function load() {
-  if (loaded) return
   loading ??= $fetch<{ ids: string[] }>('/api/pins')
     .then((result) => {
       pinned().value = result.ids
-      loaded = true
     })
     .catch(() => undefined)
     .finally(() => { loading = undefined })
@@ -26,20 +23,17 @@ export function usePins() {
   })
 
   async function toggle(id: string) {
-    const next = ids.value.includes(id)
-      ? ids.value.filter(item => item !== id)
-      : [id, ...ids.value]
-    ids.value = next
+    const previous = ids.value
+    const pinnedNow = !previous.includes(id)
+    // Optimistic, but never blank the list: a failed write restores what the user saw.
+    ids.value = pinnedNow ? [id, ...previous] : previous.filter(item => item !== id)
     try {
-      const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'PUT', body: { ids: next } })
+      const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'POST', body: { id, pinned: pinnedNow } })
       ids.value = saved.ids
     } catch {
-      // Re-read instead of guessing: the optimistic order is not authoritative.
-      ids.value = []
-      loaded = false
-      await load()
+      ids.value = previous
     }
   }
 
-  return { pinned: ids, toggle, refresh: load }
+  return { pinned: ids, toggle }
 }

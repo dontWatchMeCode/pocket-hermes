@@ -46,6 +46,8 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     return message
   }
   function text(type: 'text' | 'reasoning', value: string, offset?: number, segment?: number) {
+    // An empty chunk is a boundary marker, not transcript content.
+    if (!value) return
     const message = assistant()
     if (segment !== undefined && segment !== next.segment) {
       next.segment = segment
@@ -54,8 +56,6 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       next.segmentStart = message.parts.length
       next.segmentBase = offset ?? 0
     }
-    // An empty chunk is a boundary marker, not transcript content.
-    if (!value) return
     const last = message.parts.at(-1)
     const append = !next.sealed && last?.type === type
     if (append && last) {

@@ -20,29 +20,49 @@ let live = false
 let attempts = 0
 let openedAt: number | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+let suspended = false
+// A failed dial reports `error` and then `closed`; the ladder must climb once per dial.
+let failureCounted = false
+let lastClose: { code?: number, reason?: string } | null = null
 
 function fanout(state: 'connected' | 'disconnected') {
   for (const subscriber of subscribers) subscriber.onState?.(state)
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer || !subscribers.size) return
+  if (suspended || reconnectTimer || !subscribers.size) return
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined
     void ensureGateway().catch(() => undefined)
-  }, reconnectBackoffDelayMs(attempts++))
+  // `attempts` counts failures (see onState); the ladder is 0-based.
+  }, reconnectBackoffDelayMs(Math.max(0, attempts - 1)))
 }
 
 function ensureClient(): JsonRpcGatewayClient {
   if (client) return client
-  client = new JsonRpcGatewayClient()
+  client = new JsonRpcGatewayClient({
+    // The vendored client reports a state string only; keep the close frame so the bar can
+    // say "403/1013 …" instead of a generic "disconnected".
+    socketFactory: (url) => {
+      const socket = new WebSocket(url)
+      socket.addEventListener('close', (event) => {
+        lastClose = { code: event.code, reason: event.reason }
+      })
+      return socket
+    }
+  })
   client.onState((state) => {
     if (state !== 'closed' && state !== 'error') return
+    // A deliberate suspend is not a failure: no error, no backoff, no reconnect.
+    if (suspended) return
     live = false
     // All ladder accounting happens here: a socket that had been up long enough resets it,
     // a socket that died right after the handshake still climbs, so an accept-then-close
-    // proxy cannot turn into a redial storm.
-    attempts = nextAttemptCount(attempts, openedAt, Date.now(), RECONNECT_STABLE_OPEN_MS)
+    // proxy cannot turn into a redial storm. One dial = one step.
+    if (!failureCounted) {
+      attempts = nextAttemptCount(attempts, openedAt, Date.now(), RECONNECT_STABLE_OPEN_MS)
+      failureCounted = true
+    }
     openedAt = null
     fanout('disconnected')
     scheduleReconnect()
@@ -60,12 +80,15 @@ function ensureClient(): JsonRpcGatewayClient {
 }
 
 export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
+  if (suspended) throw new Error('Gateway suspended')
   if (client && live) return client
   if (opening) return opening
   const current = ensureClient()
   opening = openGateway(current)
     .then(() => {
       live = true
+      failureCounted = false
+      lastClose = null
       openedAt = Date.now()
       fanout('connected')
       return current
@@ -100,4 +123,27 @@ export function gatewayConnected(): boolean {
 
 export function gatewayReconnecting(): boolean {
   return reconnectTimer !== undefined || opening !== undefined
+}
+
+/** Mock mode is a promise that no traffic leaves the page: stop the socket entirely. */
+export function suspendGateway(): void {
+  suspended = true
+  clearTimeout(reconnectTimer)
+  reconnectTimer = undefined
+  live = false
+  openedAt = null
+  client?.close()
+}
+
+export function resumeGateway(): void {
+  if (!suspended) return
+  suspended = false
+  void ensureGateway().catch(() => undefined)
+}
+
+/** Close detail for the reconnect bar; empty when the socket has not closed. */
+export function gatewayCloseReason(): string {
+  if (!lastClose) return ''
+  const { code, reason } = lastClose
+  return reason ? `Gateway closed (${code}): ${reason}` : `Gateway closed (code ${code ?? 'unknown'})`
 }

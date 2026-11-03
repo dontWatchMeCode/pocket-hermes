@@ -1,27 +1,12 @@
-const readonly = () => useState<boolean>('readonly', () => false)
-let loading: Promise<void> | undefined
-let loaded = false
-
-async function load() {
-  if (loaded) return
-  loading ??= $fetch<{ readonly: boolean }>('/api/config')
-    .then((config) => {
-      readonly().value = config.readonly
-      loaded = true
-    })
-    .catch(() => undefined)
-    .finally(() => { loading = undefined })
-  return loading
-}
-
 /**
  * `NUXT_READONLY=true` makes the app a viewer: no prompts, no stop, no answers, no pin writes.
- * The server enforces it too (the proxy refuses mutating methods), this only keeps the UI honest.
+ * The server enforces it too (the proxy refuses mutating methods and answers), this only keeps
+ * the UI honest. Loaded with the page so the first paint already knows.
  */
 export function useReadOnly() {
-  const flag = readonly()
-  onMounted(() => {
-    void load()
+  const { data } = useFetch<{ readonly: boolean }>('/api/config', {
+    key: 'readonly',
+    default: () => ({ readonly: false })
   })
-  return flag
+  return computed(() => data.value.readonly === true)
 }

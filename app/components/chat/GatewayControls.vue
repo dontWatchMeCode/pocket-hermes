@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
+import { unansweredQuestions } from '~~/shared/clarify'
 
 const props = defineProps<{ controls: ServerRequest[], disabled: boolean }>()
 const emit = defineEmits<{
@@ -7,25 +8,13 @@ const emit = defineEmits<{
   answer: [control: ServerRequest, qid: string, answer: string | null]
 }>()
 
-interface Question {
-  qid: string
-  question: string
-  choices?: string[]
-  multi_select?: boolean
+function questions(control: ServerRequest) {
+  return unansweredQuestions(control.params.questions, control.params.answers)
 }
 
-function questions(control: ServerRequest): Question[] {
-  const raw = control.params.questions
-  if (!Array.isArray(raw)) return []
-  return raw
-    .filter((entry): entry is Question => !!entry && typeof entry.qid === 'string' && typeof entry.question === 'string')
-    .map(entry => ({
-      qid: entry.qid,
-      question: entry.question,
-      choices: Array.isArray(entry.choices) ? entry.choices.filter((choice): choice is string => typeof choice === 'string') : [],
-      multi_select: entry.multi_select === true
-    }))
-}
+// A replay can arrive with every question already answered elsewhere: leave no empty card.
+const shown = computed(() => props.controls.filter(control =>
+  control.method === 'approval' || questions(control).length > 0))
 
 function approvalChoices(control: ServerRequest): string[] {
   const raw = control.params.choices
@@ -33,18 +22,11 @@ function approvalChoices(control: ServerRequest): string[] {
 }
 
 const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }
-
-function answer(control: ServerRequest, qid: string, value: string | null) {
-  emit('answer', control, qid, value)
-}
-
-// `props` is read in the template; keep the reference explicit for the lint rule.
-void props
 </script>
 
 <template>
   <section
-    v-for="control in controls"
+    v-for="control in shown"
     :key="control.id"
     class="mb-3 max-h-72 overflow-y-auto rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) p-3"
     aria-live="polite"
@@ -72,7 +54,7 @@ void props
     </template>
 
     <div
-      v-for="question in questions(control)"
+      v-for="question in questions(control).slice(0, 1)"
       v-else
       :key="question.qid"
       class="mb-3 last:mb-0"
@@ -80,7 +62,7 @@ void props
       <ChatClarifyQuestion
         :question="question"
         :disabled="disabled"
-        @answer="(qid, value) => answer(control, qid, value)"
+        @answer="(qid, value) => emit('answer', control, qid, value)"
       />
     </div>
   </section>

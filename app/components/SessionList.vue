@@ -48,6 +48,14 @@ const sections = computed(() => [
   ...visibleGroups.value.map(group => ({ ...group, pinned: false }))
 ])
 
+// Read-only and mock both freeze the pin list; say why once instead of per attribute.
+const pinsDisabled = computed(() => readonly.value || mock.value)
+function pinLabel(pinned: boolean) {
+  if (mock.value) return 'Pins are disabled in mock mode'
+  if (readonly.value) return 'Pins are disabled in read-only mode'
+  return pinned ? 'Unpin chat' : 'Pin chat'
+}
+
 const nothingMatches = computed(() =>
   visibleGroups.value.length === 0 && pinnedItems.value.length === 0 && needle.value.length > 0
 )
@@ -146,10 +154,10 @@ function stateLabel(state: string) {
           :class="section.pinned
             ? 'text-(--ui-primary)'
             : 'text-neutral-500 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
-          :aria-label="(readonly || mock) ? (mock ? 'Pins are disabled in mock mode' : 'Pins are disabled in read-only mode') : (section.pinned ? 'Unpin chat' : 'Pin chat')"
-          :title="(readonly || mock) ? (mock ? 'Pins are disabled in mock mode' : 'Pins are disabled in read-only mode') : (section.pinned ? 'Unpin chat' : 'Pin chat')"
-          :disabled="readonly || mock"
-          @click.stop="!readonly && togglePin(session.id)"
+          :aria-label="pinLabel(section.pinned)"
+          :title="pinLabel(section.pinned)"
+          :disabled="pinsDisabled"
+          @click.stop="togglePin(session.id)"
         >
           <UIcon name="i-lucide-pin" class="size-3.5" />
         </button>
