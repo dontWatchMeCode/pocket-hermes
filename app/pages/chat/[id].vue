@@ -22,6 +22,10 @@ const hasContent = computed(() =>
   messages.value.some(message => message.parts?.some(part => part.type === 'data-tool' || ((part.type === 'text' || part.type === 'reasoning') && part.text?.trim())))
 )
 
+// One loading state on first open: history fetch and gateway attach run together and both
+// end in the same spinner, instead of stacking two status lines above the composer.
+const initialising = computed(() => !hasContent.value && (historyPending.value || !connected.value))
+
 // useLazyFetch resolves after first paint; adopt the transcript once it lands.
 watch([historyStatus, data, mounted], () => {
   if (historyStatus.value !== 'success' || !mounted.value) return
@@ -143,22 +147,22 @@ onMounted(() => {
           </UButton>
         </div>
         <div
-          v-if="!mounted || historyPending"
+          v-if="historyError"
+          class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
+        >
+          Could not load this conversation — the gateway did not answer.
+          <button type="button" class="underline" @click="retry">
+            Retry
+          </button>
+        </div>
+
+        <div
+          v-else-if="!mounted || initialising"
           class="flex items-center justify-center gap-2 py-16 text-sm text-neutral-400"
           aria-live="polite"
         >
           <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
           Loading conversation…
-        </div>
-
-        <div
-          v-else-if="historyError"
-          class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
-        >
-          Could not load this conversation's history — the gateway did not answer.
-          <button type="button" class="underline" @click="retry">
-            Retry
-          </button>
         </div>
 
         <div v-else-if="!hasContent" class="flex flex-col items-center gap-2 py-16 text-center">
@@ -185,7 +189,7 @@ onMounted(() => {
           </UChatMessages>
           <template #fallback>
             <p class="py-16 text-center text-sm text-neutral-400" role="status">
-              Rendering conversation…
+              Loading conversation…
             </p>
           </template>
         </Suspense>
@@ -199,10 +203,10 @@ onMounted(() => {
         @approve="approve"
         @answer="answer"
       />
-      <p v-if="!connected" class="pb-2 text-sm text-neutral-400" role="status">
-        Connecting to gateway…
+      <p v-if="!connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
+        Reconnecting to the gateway…
       </p>
-      <p v-if="error" class="pb-2 text-sm text-(--ui-error)" role="alert">
+      <p v-if="error && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }} <button type="button" class="underline" @click="retry">
           Reconnect
         </button>
