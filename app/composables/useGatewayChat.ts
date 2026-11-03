@@ -135,7 +135,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     controls.value = controls.value.filter(request => request !== control)
   }
 
-  async function answer(control: ServerRequest, qid: string, answer: string) {
+  async function answer(control: ServerRequest, qid: string, answer: string | null) {
     if (!connected.value || !controls.value.includes(control)) return
     try {
       const result = await gatewayRequest<{ remaining?: string[], status?: string }>('clarify.lock', { request_id: control.id, question_id: qid, answer })

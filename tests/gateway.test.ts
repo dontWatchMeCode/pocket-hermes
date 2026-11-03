@@ -57,6 +57,12 @@ test('gateway proxy enforces same-origin, expected host and a closed RPC surface
   assert.throws(() => gatewayRequest({ ...frame, params: { ...frame.params, profile: 'another-profile' } }))
   assert.throws(() => gatewayRequest({ ...frame, params: { ...frame.params, submission_id: 'newer-backend-only' } }))
   assert.throws(() => gatewayRequest({ ...frame, params: { ...frame.params, text: '   ' } }))
+  // clarify answers: a string, a JSON array string (multi-select) or null ("none of these").
+  const clarify = (answer: unknown) => gatewayRequest({ jsonrpc: '2.0', id: '2', method: 'clarify.lock', params: { request_id: 'r1', question_id: 'q1', answer } })
+  assert.equal(clarify('staging').method, 'clarify.lock')
+  assert.equal(clarify('["tests","docs"]').method, 'clarify.lock')
+  assert.equal(clarify(null).method, 'clarify.lock')
+  assert.throws(() => clarify(42))
 })
 
 test('dashboard credentials stay in login; fresh tickets use the session cookie', async () => {

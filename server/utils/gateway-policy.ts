@@ -23,7 +23,7 @@ const methods = {
   'clarify.lock': z.object({
     request_id: z.string().min(1).max(200),
     question_id: z.string().min(1).max(200),
-    answer: z.string().max(20_000)
+    answer: z.string().max(20_000).nullable()
   }).strict()
 } as const
 

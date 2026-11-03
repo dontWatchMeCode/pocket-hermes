@@ -57,6 +57,15 @@ function toggleQuestion() {
     : [...mockControls.value, mockQuestion() as unknown as ServerRequest]
 }
 
+function onApprove(control: ServerRequest, choice: string) {
+  if (mock.value) mockControls.value = mockControls.value.filter(item => item !== control)
+  else approve(control, choice)
+}
+function onAnswer(control: ServerRequest, qid: string, value: string | null) {
+  if (mock.value) mockControls.value = mockControls.value.filter(item => item !== control)
+  else void answer(control, qid, value)
+}
+
 const hasContent = computed(() =>
   viewMessages.value.some(message => message.parts?.some(part => part.type === 'data-tool' || ((part.type === 'text' || part.type === 'reasoning') && part.text?.trim())))
 )
@@ -279,8 +288,8 @@ watch(hasContent, (value) => {
       <ChatGatewayControls
         :controls="viewControls"
         :disabled="mock ? false : !connected"
-        @approve="approve"
-        @answer="answer"
+        @approve="onApprove"
+        @answer="onAnswer"
       />
       <p v-if="!mock && !connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
         Reconnecting to the gateway…

@@ -107,7 +107,11 @@ export function mockQuestion() {
     method: 'clarify',
     params: {
       session_id: 'mock',
-      questions: [{ qid: 'q1', question: 'Which environment should this run against?' }]
+      questions: [
+        { qid: 'q1', question: 'Which environment should this run against?', choices: ['staging', 'production', 'local'] },
+        { qid: 'q2', question: 'Which checks should run?', choices: ['lint', 'tests', 'docs'], multi_select: true },
+        { qid: 'q3', question: 'Anything else I should know?' }
+      ]
     },
     replayed: false,
     respond: () => {},
