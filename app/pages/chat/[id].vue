@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
+import { transcriptState } from '~~/shared/gateway-transcript'
+import { mockApproval, mockMessages, mockQuestion, mockRunning } from '~/utils/mock-chat'
+import { setSessionActivity } from '~/composables/useActiveSessions'
 
 const route = useRoute()
 const id = route.params.id as string
+const mock = computed(() => route.query.mock === '1')
 const pending = useState<string>('pendingPrompt', () => '')
 const input = ref('')
 const viewport = ref<HTMLElement>()
@@ -15,19 +20,53 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id)
+const { messages, status, error, historyPending, historyError, page: data, connected, model, controls, uncertainPrompt, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
+// Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
+// sidebar row for it is the one that shows the working spinner.
+const mockState = shallowRef(transcriptState(mockMessages()))
+const mockControls = shallowRef<ServerRequest[]>([])
+const viewMessages = computed(() => mock.value ? mockState.value.messages : messages.value)
+const viewStatus = computed(() => mock.value ? mockState.value.status : status.value)
+const viewControls = computed(() => mock.value ? mockControls.value : controls.value)
+const mockWorking = computed(() => mock.value && mockState.value.status !== 'ready')
+
+function toggleMock() {
+  return navigateTo(mock.value ? `/chat/${id}` : `/chat/${id}?mock=1`)
+}
+
+function toggleWorking() {
+  if (mockWorking.value) {
+    mockState.value = transcriptState(mockMessages())
+    setSessionActivity(id, 'idle')
+    return
+  }
+  mockState.value = transcriptState(mockRunning())
+  mockState.value = { ...mockState.value, status: 'streaming' }
+  setSessionActivity(id, 'working')
+}
+function toggleApproval() {
+  mockControls.value = mockControls.value.some(control => control.id === 'mock-approval')
+    ? mockControls.value.filter(control => control.id !== 'mock-approval')
+    : [...mockControls.value, mockApproval() as unknown as ServerRequest]
+}
+function toggleQuestion() {
+  mockControls.value = mockControls.value.some(control => control.id === 'mock-question')
+    ? mockControls.value.filter(control => control.id !== 'mock-question')
+    : [...mockControls.value, mockQuestion() as unknown as ServerRequest]
+}
+
 const hasContent = computed(() =>
-  messages.value.some(message => message.parts?.some(part => part.type === 'data-tool' || ((part.type === 'text' || part.type === 'reasoning') && part.text?.trim())))
+  viewMessages.value.some(message => message.parts?.some(part => part.type === 'data-tool' || ((part.type === 'text' || part.type === 'reasoning') && part.text?.trim())))
 )
 
 // One loading state on first open: history fetch and gateway attach run together and both
 // end in the same spinner, instead of stacking two status lines above the composer.
-const initialising = computed(() => !hasContent.value && (historyPending.value || !connected.value))
+const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !connected.value))
 
-// useLazyFetch resolves after first paint; adopt the transcript once it lands.
 watch([historyStatus, data, mounted, initialising], () => {
+  if (mock.value) return
   if (historyStatus.value !== 'success' || !mounted.value) return
   nextOffset.value = data.value?.nextOffset ?? null
   historyBoundary = data.value?.latestId ?? null
@@ -42,7 +81,7 @@ async function revealHistory() {
   historyReady.value = true
 }
 
-const busy = computed(() => status.value === 'submitted' || status.value === 'streaming')
+const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 
 async function loadOlder() {
   if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
@@ -97,9 +136,21 @@ const title = computed(() => sessions.value?.find(session => session.id === id)?
 
 function submit() {
   const text = input.value.trim()
-  if (!text || !connected.value) return
+  if (!text) return
   followBottom.value = true
   input.value = ''
+  if (mock.value) {
+    mockState.value = {
+      ...mockState.value,
+      messages: [
+        ...mockState.value.messages,
+        { id: `mock-user-${Date.now()}`, role: 'user', parts: [{ type: 'text', text }] },
+        { id: `mock-reply-${Date.now()}`, role: 'assistant', parts: [{ type: 'text', text: 'Mock reply — nothing was sent to the gateway.', state: 'done' }] }
+      ]
+    }
+    return
+  }
+  if (!connected.value) return
   void sendMessage({ text })
 }
 
@@ -112,6 +163,7 @@ watch(connected, (ready) => {
 
 onMounted(() => {
   mounted.value = true
+  if (mock.value) historyReady.value = true
   // Markdown/highlighting can finish after Vue's first DOM update.
   const observer = new ResizeObserver(() => {
     if (followBottom.value && historyReady.value && viewport.value) {
@@ -119,8 +171,21 @@ onMounted(() => {
     }
   })
   if (transcript.value) observer.observe(transcript.value)
-  onBeforeUnmount(() => observer.disconnect())
+  onBeforeUnmount(() => {
+    observer.disconnect()
+    if (mock.value) setSessionActivity(id, 'idle')
+  })
 })
+
+watch(mock, (value) => {
+  historyReady.value = value ? true : historyReady.value
+  if (!value) setSessionActivity(id, 'idle')
+})
+
+// The mock transcript paints synchronously; nothing to measure under a spinner.
+watch(hasContent, (value) => {
+  if (mock.value && value) historyReady.value = true
+}, { immediate: true })
 </script>
 
 <template>
@@ -129,15 +194,26 @@ onMounted(() => {
       <p class="truncate text-[13px] font-medium text-neutral-300">
         {{ title }}
       </p>
-      <span class="ml-auto shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-neutral-400">
-        {{ model }}
-      </span>
+      <div class="ml-auto flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          class="grid size-6 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+          :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
+          :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no gateway'"
+          @click="toggleMock"
+        >
+          <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-3.5" />
+        </button>
+        <span class="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-neutral-400">
+          {{ mock ? 'mock' : model }}
+        </span>
+      </div>
     </header>
 
     <div class="relative flex min-h-0 flex-1 flex-col">
       <div ref="viewport" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll="onScroll">
         <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
-          <div v-if="historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
+          <div v-if="!mock && historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
             <UButton
               color="neutral"
               variant="ghost"
@@ -154,8 +230,8 @@ onMounted(() => {
               <UChatMessages
                 should-auto-scroll
                 :should-scroll-to-bottom="false"
-                :messages="messages"
-                :status="status"
+                :messages="viewMessages"
+                :status="viewStatus"
                 :spacing-offset="140"
               >
                 <template #content="{ message }">
@@ -190,7 +266,7 @@ onMounted(() => {
            already at the bottom and nothing jumps when it is revealed. Outside the scroll
            container so it can never scroll away. -->
       <div
-        v-if="!historyReady && !historyError"
+        v-if="!mock && !historyReady && !historyError"
         class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
         aria-live="polite"
       >
@@ -201,20 +277,20 @@ onMounted(() => {
 
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
-        :controls="controls"
-        :disabled="!connected"
+        :controls="viewControls"
+        :disabled="mock ? false : !connected"
         @approve="approve"
         @answer="answer"
       />
-      <p v-if="!connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
+      <p v-if="!mock && !connected && hasContent" class="pb-2 text-sm text-neutral-400" role="status">
         Reconnecting to the gateway…
       </p>
-      <p v-if="error && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
+      <p v-if="!mock && error && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }} <button type="button" class="underline" @click="retry">
           Reconnect
         </button>
       </p>
-      <p v-if="uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
+      <p v-if="!mock && uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
         A previous submission could not be confirmed. Check history before sending it again.
         <button type="button" class="underline" @click="input = uncertainPrompt">
           Copy to draft
@@ -222,12 +298,40 @@ onMounted(() => {
       </p>
     </div>
 
+    <div v-if="mock" class="mx-auto flex w-full max-w-3xl flex-wrap gap-2 px-4 pb-2">
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="soft"
+        @click="toggleWorking"
+      >
+        {{ mockWorking ? 'Stop simulated work' : 'Simulate working' }}
+      </UButton>
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="soft"
+        @click="toggleApproval"
+      >
+        Approval card
+      </UButton>
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="soft"
+        @click="toggleQuestion"
+      >
+        Question card
+      </UButton>
+      <span class="self-center text-[11px] text-neutral-500">Mock — nothing leaves this page</span>
+    </div>
+
     <ChatComposer
       v-model="input"
-      :status="status"
-      :disabled="!connected || historyPending"
+      :status="viewStatus"
+      :disabled="mock ? false : (!connected || historyPending)"
       @submit="submit"
-      @stop="stop()"
+      @stop="mock ? toggleWorking() : stop()"
     />
   </div>
 </template>

@@ -11,6 +11,7 @@ const methods = {
     idempotency_key: z.string().uuid()
   }).strict(),
   'session.resume': z.object({ ...ref, omit_messages: z.literal(true), close_on_disconnect: z.literal(false) }).strict(),
+  'session.active_list': z.object({}).strict(),
   'session.interrupt': z.object(ref).strict(),
   'session.events.since': z.object({ ...ref, last_seen: z.number().int().nonnegative(), replay_epoch: z.string().max(200).optional() }).strict(),
   // The deployed 0.22.5 gateway rejects newer fields (submission_id, clarify_batch)

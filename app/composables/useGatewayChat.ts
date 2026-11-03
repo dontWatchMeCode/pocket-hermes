@@ -5,8 +5,9 @@ import type { ChatMessage, HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayConnected, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory } from './useHistoryCache'
+import { setSessionActivity } from './useActiveSessions'
 
-export function useGatewayChat(id: string) {
+export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = true) {
   const seed = cachedHistory(id)
   const state = shallowRef(transcriptState(seed?.messages ?? []))
   const messages = computed({
@@ -151,8 +152,15 @@ export function useGatewayChat(id: string) {
     return attach()
   }
 
-  onMounted(() => {
+  let started = false
+  function start() {
+    if (started) return
+    started = true
     uncertainPrompt.value = sessionStorage.getItem(pendingKey) ?? ''
+    // The sidebar reads this straight away, so a short thinking phase still shows up.
+    watch(status, (value) => {
+      setSessionActivity(id, value === 'ready' || value === 'error' ? 'idle' : 'working')
+    }, { immediate: true })
     unsubscribe = subscribeGateway({
       onState(connection) {
         if (connection === 'connected') {
@@ -201,6 +209,15 @@ export function useGatewayChat(id: string) {
     })
     // A cached transcript paints before the socket is ready; attach follows immediately.
     void attach()
+  }
+
+  onMounted(() => {
+    if (toValue(enabled)) start()
+  })
+  // `?mock=1` toggles on the same route, so the page is not remounted: arm the gateway when
+  // the mock closes.
+  watch(() => toValue(enabled), (on) => {
+    if (on) start()
   })
 
   onBeforeUnmount(() => {

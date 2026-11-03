@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { groups, error: sessionsError } = useSessions()
+const { statuses } = useActiveSessions()
 const route = useRoute()
 const drawerOpen = ref(false)
 
@@ -31,6 +32,7 @@ watch(() => route.fullPath, () => {
       <SessionList
         :groups="groups"
         :active-id="activeId"
+        :live="statuses"
         :error="sessionsError ? 'Sessions unavailable — gateway not reachable.' : ''"
         @new-chat="newChat"
         @select="select"
@@ -42,6 +44,7 @@ watch(() => route.fullPath, () => {
         <SessionList
           :groups="groups"
           :active-id="activeId"
+          :live="statuses"
           @new-chat="newChat"
           @select="select"
         />

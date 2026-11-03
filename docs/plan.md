@@ -79,6 +79,14 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   (`turn_id`/`segment`/`offset`), `tool.start`, `tool.complete`, `message.complete`,
   `session.info`, `session.title`.
 - `session.interrupt` as the only Stop. Closing the browser socket detaches; it does not cancel.
+- The sidebar marks busy sessions with a spinner (white, indenting the title while it shows) and
+  pending questions with an amber dot. Source: `session.active_list`, polled every 2.5 s, keyed by
+  `session_key`, with the attached session's own status written straight from its event stream so
+  short phases show immediately; the event stream only covers the attached session.
+- `?mock=1` on any chat opens the mock transcript (`app/utils/mock-chat.ts`): fixtures for
+  markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
+  a "Simulate working" toggle that drives the composer and the sidebar spinner without a gateway
+  turn. The flask button beside the model name toggles it.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
