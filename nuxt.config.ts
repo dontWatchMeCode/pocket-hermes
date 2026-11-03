@@ -48,17 +48,7 @@ export default defineNuxtConfig({
     }
   },
 
-  experimental: {
-    viewTransition: true
-  },
-
   compatibilityDate: '2026-06-30',
-
-  nitro: {
-    experimental: {
-      openAPI: true
-    }
-  },
 
   vite: {
     optimizeDeps: {
