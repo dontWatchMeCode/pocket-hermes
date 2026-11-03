@@ -27,7 +27,7 @@ session decision below says keep it.
 |---|---|---|---|
 | Transport | Nitro WebSocket proxy `/api/gateway` to the Hermes gateway's canonical JSON-RPC `/api/ws`; the server holds Dashboard credentials and mints a one-use ticket per connection | Same session authority as Desktop/TUI/CLI, so conversations continue across surfaces; live tools, approvals and clarify questions; the key never reaches the browser | Yes, but nothing else reaches CLI/Desktop-owned sessions |
 | Session identity | The gateway's own stored session id is the route id; `session.create` for new chats, `session.resume` to attach | Sessions exist once, on the box | No |
-| Auth | Tailscale only for the app; the Nitro proxy authenticates to the Dashboard (basic auth) and never exposes that cookie or the API key | Single user, already behind a private tailnet; credentials stay server-side | Yes, add a real login later |
+| Auth | No app login: tailnet access behind `tailscale serve` is the only gate; the Nitro proxy authenticates to the Dashboard (basic auth) and never exposes that cookie or the API key | Single user, already behind a private tailnet; credentials stay server-side. The Host rule is anti-rebinding, not access control | Yes, add a real login later |
 | Hosting | `nuxt build`, SSR on Node, own port, `tailscale serve` in front; PWA manifest + service worker | Needs a server for the proxy and the key; static-only would expose the key | No (key is the constraint) |
 | Rendering | Markdown split into settled blocks + live tail; `content-visibility: auto` on old messages | Re-parsing the whole message per token is the flicker in every client I rejected | Yes |
 
@@ -66,7 +66,7 @@ profile switching, artifacts/files browser.
    gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
    the header only displays the model reported by `session.info`.
 
-## Status (updated on top of 78b7fda)
+## Status (updated on top of 653a306)
 
 The client now speaks Hermes Desktop's canonical JSON-RPC over `/api/ws`, through a Nitro
 WebSocket proxy at `/api/gateway`.
@@ -86,7 +86,8 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - `?mock=1` on any chat opens the mock transcript (`app/utils/mock-chat.ts`): fixtures for
   markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
   a "Simulate working" toggle that drives the composer and the sidebar spinner without a gateway
-  turn. The flask button beside the model name toggles it.
+  turn. The flask button beside the model name toggles it; opening it stops the chat subscriber
+  and the activity poll, and closing it re-arms both.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
   Pinning is client-side only (`localStorage: hermes-pinned`): hover a row, click the pin, and it
   moves to a "Pinned" section above the date groups.
@@ -94,7 +95,21 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
-  an unconfirmed submit is surfaced as uncertain and never retried automatically.
+  an unconfirmed submit is surfaced as uncertain and never retried automatically. The backoff
+  ladder resets only after a socket stayed open long enough (`isStableOpen`, 5 s), so an
+  accept-then-close proxy cannot turn into a redial storm.
+- `attached` (this session resumed), not `connected` (socket up), gates sending, the composer
+  and the pending-prompt handoff. A refused send puts the text back in the composer; the pending
+  prompt is `{ id, text }` and is consumed only by its own chat.
+- Frames that arrive while the history snapshot is rebuilt are buffered and applied in order
+  afterwards; the buffer is reset at snapshot time. The reducer tracks
+  `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a part's head and a real gap is
+  surfaced and kept when the turn ends.
+- `prompt.submit` waits at most 20 s for its ACK. Approval/clarify requests for another session
+  are declined rather than answered. Activity overrides are dropped on unmount and the
+  `session.active_list` poll is skipped in mock mode and while a reconnect is already scheduled.
+- `shared/ids.ts` always returns a v4 UUID: `crypto.randomUUID` is SecureContext-only and the
+  tailnet is plain http, so it falls back to `getRandomValues` and sets the version bits itself.
 - PWA is hand-written: `public/manifest.webmanifest` plus `public/sw.js` (registered in
   production only; network-first for navigations and `/api`, cache-first for `/_nuxt/` and the
   icons). No `@vite-pwa/nuxt` dependency.
@@ -123,6 +138,22 @@ not reaching the request no longer apply.
   (`scripts/vendor-hermes.mjs` re-copies it). The full generated contract is kept so those files
   need no edits. It is excluded from ESLint and copied verbatim on upgrade.
 
+### Host and proxy limits
+
+- One rule, `server/utils/host.ts`, serves both the HTTP guard and the WebSocket upgrade:
+  loopback (`localhost`, `127.0.0.1`, `::1`) is always allowed, anything else must be listed in
+  `NUXT_ALLOWED_HOSTS` as host or hostname. An empty list therefore means loopback only, which
+  is what closes DNS rebinding. It is not access control: the app has no login, so bind to
+  loopback and put `tailscale serve` in front.
+- `server/middleware/guard.ts` applies it to every request and bounds `/api/log`: a declared
+  body over 2 MB is refused up front, 60 requests per IP per minute, and the route itself reads
+  at most 64 KB from the stream for chunked bodies that declare nothing.
+- `/api/gateway` answers an invalid or rate-limited client frame with a JSON-RPC `-32602`
+  instead of closing the socket, so one bad request does not cost the event stream. Upstream
+  frames over 2 MB (by bytes) are dropped, but a dropped response still sends an error that
+  settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
+  server-request ownership set is capped at 512 entries.
+
 ### History pagination
 
 - `GET /api/sessions/[id]/messages?offset=N` requests exactly one gateway page:
@@ -142,9 +173,11 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs twelve Node built-in tests: history mapping/pagination
-  (`tests/history.test.ts`) and the gateway transport, reducer, auth and proxy policy
-  (`tests/gateway.test.ts`).
+- `pnpm test` runs nineteen Node built-in tests in three files: history mapping/pagination
+  (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
+  (`tests/gateway.test.ts`), and the regression set — UUID fallback without `randomUUID`,
+  segment offsets and gap errors, resume-snapshot sealing, activity overrides
+  (`tests/regressions.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
@@ -160,11 +193,11 @@ pnpm dev --port 3010        # http://127.0.0.1:3010
 pnpm build && PORT=3020 node .output/server/index.mjs
 ```
 
-Both credentials are read server-side only. `.env` is gitignored. The server reads five names:
+Both credentials are read server-side only. `.env` is gitignored. The server reads six names:
 `NUXT_HERMES_BASE_URL` (API server), `NUXT_HERMES_API_SERVER_KEY`, `NUXT_HERMES_DASHBOARD_URL`
-(Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`) and
-`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`.
-`.env.example` still lists only the API-server pair.
+(Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`),
+`HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, and
+`NUXT_ALLOWED_HOSTS` (empty = loopback only). `.env.example` lists all six.
 
 Errors are appended to `.data/logs/app.log` as JSON lines (rotated to `app.log.1` at 2 MB):
 `ts`, `source`, `message` plus `level`, `status`, `stack`, `path`, `method` where the source
@@ -190,9 +223,12 @@ logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
    `interrupted` or `unavailable`, never as completed without a result.
 6. **The proxy is not an open tunnel.** Only whitelisted methods reach the gateway, every
    params shape is a strict schema (no `profile` override), the browser must send a matching
-   `Origin`, the Host allowlist still applies, payloads and per-IP connect/submit rates are
-   capped, and a JSON-RPC response is forwarded only when it answers a server request the
-   browser was actually given.
+   `Origin`, the same Host rule as the HTTP guard applies (loopback, else `NUXT_ALLOWED_HOSTS`;
+   empty = loopback only, and it is not access control), payloads and per-IP connect/submit
+   rates are capped, and a JSON-RPC response is forwarded only when it answers a server request
+   the browser was actually given. A refused frame is answered with `-32602` and the stream
+   stays open; an oversized upstream frame is dropped with an error that settles the waiting
+   call.
 7. **Credentials stay server-side.** Login cookie and ticket live in the Nitro process; the
    browser only ever sees `/api/gateway`.
 
