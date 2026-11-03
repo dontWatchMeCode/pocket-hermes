@@ -70,7 +70,7 @@ profile switching, artifacts/files browser.
    `delta.content` (text) or as unknown chunks the AI SDK transport drops silently. Probe with
    `curl -N`.
 
-## Status (updated at bbe647b)
+## Status (updated on top of bce1b8a)
 
 Phase 0 done. Probes answered: `/v1/chat/completions` streams OpenAI chunks with
 `delta.content`; `X-Hermes-Session-Id` does continue server-side history (verified by
@@ -89,6 +89,29 @@ Two findings that changed the implementation:
 Phases 1, 1b, 2, 3 and 5 are implemented and verified in a real browser: stream, stop,
 markdown, session list, history reload after a full page load, PWA shell + service worker
 (registered in production builds only). Phase 4 (approvals) is not started.
+
+### History pagination (current behavior — supersedes the full-history loop below)
+
+- `GET /api/sessions/[id]/messages?offset=N` requests exactly one gateway page:
+  `limit=100&offset=N&order=latest`, i.e. the newest 100 raw rows, then drops hidden/tool
+  rows and sorts by row id. It returns `nextOffset` (`offset + 100`) or `null` on a short
+  page, plus `latestId` to exclude post-open turns if newer rows shift offsets.
+  The 500-row clamp is no longer worked around by looping.
+- The client opens the newest page, then loads older pages on scroll-up (`scrollTop < 160`)
+  and through a "Load older messages" button; after a failure the button reads
+  "Could not load older messages — retry". Prepending keeps the message being read in place
+  by applying the height delta, with `overflow-anchor: none` during the swap.
+- Mount scrolls once: `UChatMessages`' initial scroll-to-bottom is disabled
+  (`:should-scroll-to-bottom="false"`) and the transcript is positioned
+  (`scrollTop = scrollHeight`) after the markdown Suspense boundary resolves and before
+  it is revealed (`invisible` until `historyReady`). History fetches are client-only to
+  keep the server and hydration loading states consistent.
+  A `ResizeObserver` follows the bottom until the user scrolls up, covering
+  markdown/highlighting that settles after the first DOM update. Older content uses native
+  scroll anchoring.
+- `pnpm test` runs two Node built-in tests over `historyPage` (`tests/history.test.ts`):
+  filtering/sorting that keeps `internal_notification` rows, and pagination counting raw
+  rows even when a page contains no visible messages.
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
@@ -120,9 +143,11 @@ Findings that survived validation and are now fixed:
    the run alive on the gateway and the "stopped" answer reappeared in full on reload. Now an
    `AbortController` is bound to `event.node.res` close and passed to `streamText`. Verified:
    a 60-number answer cut at 30 and persisted truncated; a normal turn still completes.
-2. **History silently truncated at 500 rows** (the gateway clamps its page size). `messages.get.ts`
-   now walks `offset` until a short page arrives and orders by row id. A 636-row session returns
-   61 usable messages instead of 46.
+2. **History silently truncated at 500 rows** (historical — **superseded** by the pagination
+   section above). The original fix had `messages.get.ts` walk `offset` until a short page
+   arrived and order by row id; a 636-row session then returned 61 usable messages instead of
+   46. That full-history loop is gone: the endpoint now reads one latest-first 100-row page
+   and returns `nextOffset`.
 3. **`last_activity_at` does not exist** — the gateway returns `last_active`, so the sidebar
    ordered by creation time. Fixed, and the interface now says which field is real.
 4. **Every failure read "An error occurred."** — the AI SDK default `onError`. Now mapped to the
@@ -139,8 +164,14 @@ Findings that survived validation and are now fixed:
    `motion-v`, `@vueuse/core`, dead vite/nitro flags).
 
 Rejected by the validator: duplicate `theme-color`/`viewport` metas (Unhead dedupes; SSR output has
-one of each). Deferred: `display_kind` tool rows and approvals (phase 4), bundling vitest — the
-reviewers listed nine concrete tests worth adding, none written yet.
+one of each). Deferred: `display_kind` tool rows and approvals (phase 4). Two Node built-in
+history tests now exist (`pnpm test`); the reviewers' other listed tests are not written.
+
+## Observed, not fixed
+
+`.data/logs/app.log` contains two `chat` schema-validation errors from one `web_search` turn:
+Hermes emits non-OpenAI progress payloads (`{"tool":"web_search","label":…,"status":"running"}`
+and `{"tool":"web_search","toolCallId":…,"status":"completed"}`) that the AI SDK OpenAI chunk
+schema rejects because neither `choices` nor `error` is present. Not fixed.
 
 Reference: <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>
-

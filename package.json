@@ -10,6 +10,7 @@
     "postinstall": "nuxt prepare",
     "lint": "eslint .",
     "typecheck": "nuxt typecheck",
+    "test": "node --test tests/*.test.ts",
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {

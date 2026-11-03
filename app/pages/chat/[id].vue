@@ -6,10 +6,21 @@ const route = useRoute()
 const id = route.params.id as string
 const pending = useState<string>('pendingPrompt', () => '')
 const input = ref('')
+const viewport = ref<HTMLElement>()
+const transcript = ref<HTMLElement>()
+const followBottom = ref(true)
+let lastScrollTop = 0
+const mounted = ref(false)
+const historyReady = ref(false)
+const nextOffset = ref<number | null>(null)
+const loadingOlder = ref(false)
+const olderError = ref(false)
+let historyBoundary: number | null = null
+type HistoryPage = { id: string, messages: UIMessage[], nextOffset: number | null, latestId: number | null }
 
-const { data, pending: historyPending, error: historyError } = useLazyFetch<{ id: string, messages: UIMessage[] }>(
+const { data, pending: historyPending, status: historyStatus, error: historyError } = useLazyFetch<HistoryPage>(
   `/api/sessions/${id}/messages`,
-  { key: `messages-${id}`, default: () => ({ id, messages: [] }) }
+  { key: `messages-${id}`, server: false, default: () => ({ id, messages: [], nextOffset: null, latestId: null }) }
 )
 
 const { messages, status, error, sendMessage, stop } = useChat({
@@ -24,16 +35,76 @@ const { messages, status, error, sendMessage, stop } = useChat({
   }
 })
 
-// useLazyFetch resolves after first paint; adopt the transcript once it lands.
-watch([historyPending, data], () => {
-  if (historyPending.value || messages.value.length) return
-  const loaded = data.value?.messages ?? []
-  if (loaded.length) messages.value = loaded
-}, { immediate: true })
-
 const hasContent = computed(() =>
   messages.value.some(message => message.parts?.some(part => part.type === 'text' && part.text?.trim()))
 )
+
+// useLazyFetch resolves after first paint; adopt the transcript once it lands.
+watch([historyStatus, data, mounted], () => {
+  if (historyStatus.value !== 'success' || !mounted.value || historyReady.value) return
+  const loaded = data.value?.messages ?? []
+  if (!messages.value.length && loaded.length) messages.value = loaded
+  nextOffset.value = data.value?.nextOffset ?? null
+  historyBoundary = data.value?.latestId ?? null
+  if (!hasContent.value) historyReady.value = true
+}, { immediate: true })
+
+async function revealHistory() {
+  if (historyReady.value) return
+  await nextTick()
+  if (viewport.value) viewport.value.scrollTop = viewport.value.scrollHeight
+  historyReady.value = true
+}
+
+const busy = computed(() => status.value === 'submitted' || status.value === 'streaming')
+
+async function loadOlder() {
+  if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
+  loadingOlder.value = true
+  olderError.value = false
+  try {
+    const page = await $fetch<HistoryPage>(`/api/sessions/${id}/messages`, {
+      query: { offset: nextOffset.value }
+    })
+    if (busy.value) return
+    const el = viewport.value
+    const height = el?.scrollHeight ?? 0
+    const top = el?.scrollTop ?? 0
+    followBottom.value = false
+    if (el) el.style.overflowAnchor = 'none'
+    const existing = new Set(messages.value.map(message => message.id))
+    messages.value = [
+      ...page.messages.filter(message => !existing.has(message.id)
+        && historyBoundary !== null && Number(message.id) <= historyBoundary),
+      ...messages.value
+    ]
+    nextOffset.value = page.nextOffset
+    await nextTick()
+    // Prepending history must leave the message being read in the same place.
+    if (el) {
+      el.scrollTop = top + el.scrollHeight - height
+      el.style.overflowAnchor = ''
+    }
+  } catch {
+    olderError.value = true
+  } finally {
+    if (viewport.value) viewport.value.style.overflowAnchor = ''
+    loadingOlder.value = false
+  }
+}
+
+function onScroll() {
+  const el = viewport.value
+  const previousTop = lastScrollTop
+  if (el) {
+    if (el.scrollTop < lastScrollTop) followBottom.value = false
+    else if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) followBottom.value = true
+    lastScrollTop = el.scrollTop
+  }
+  if (el && el.scrollTop < 160 && el.scrollTop < previousTop && el.scrollHeight > el.clientHeight && !olderError.value) {
+    void loadOlder()
+  }
+}
 
 const { sessions } = useSessions()
 const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? 'New conversation')
@@ -46,6 +117,15 @@ function submit() {
 }
 
 onMounted(() => {
+  mounted.value = true
+  // Markdown/highlighting can finish after Vue's first DOM update.
+  const observer = new ResizeObserver(() => {
+    if (followBottom.value && historyReady.value && viewport.value) {
+      viewport.value.scrollTop = viewport.value.scrollHeight
+    }
+  })
+  if (transcript.value) observer.observe(transcript.value)
+  onBeforeUnmount(() => observer.disconnect())
   if (pending.value) {
     sendMessage({ text: pending.value })
     pending.value = ''
@@ -64,10 +144,21 @@ onMounted(() => {
       </span>
     </header>
 
-    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
+    <div ref="viewport" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll="onScroll">
+      <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
+        <div v-if="historyStatus === 'success' && nextOffset !== null" class="flex justify-center pb-4" aria-live="polite">
+          <UButton
+            color="neutral"
+            variant="ghost"
+            :loading="loadingOlder"
+            :disabled="busy || !historyReady"
+            @click="loadOlder"
+          >
+            {{ olderError ? 'Could not load older messages — retry' : 'Load older messages' }}
+          </UButton>
+        </div>
         <div
-          v-if="historyPending"
+          v-if="!mounted || historyPending || historyStatus === 'idle'"
           class="flex items-center justify-center gap-2 py-16 text-sm text-neutral-400"
           aria-live="polite"
         >
@@ -94,17 +185,25 @@ onMounted(() => {
           </p>
         </div>
 
-        <UChatMessages
-          v-else
-          should-auto-scroll
-          :messages="messages"
-          :status="status"
-          :spacing-offset="140"
-        >
-          <template #content="{ message }">
-            <ChatMessageContent :message="message" />
+        <Suspense v-else @resolve="revealHistory">
+          <UChatMessages
+            should-auto-scroll
+            :should-scroll-to-bottom="false"
+            :class="{ invisible: !historyReady }"
+            :messages="messages"
+            :status="status"
+            :spacing-offset="140"
+          >
+            <template #content="{ message }">
+              <ChatMessageContent :message="message" />
+            </template>
+          </UChatMessages>
+          <template #fallback>
+            <p class="py-16 text-center text-sm text-neutral-400" role="status">
+              Rendering conversation…
+            </p>
           </template>
-        </UChatMessages>
+        </Suspense>
       </div>
     </div>
 
