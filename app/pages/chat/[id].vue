@@ -2,7 +2,7 @@
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
 import { transcriptState } from '~~/shared/gateway-transcript'
-import { mockApproval, mockMessages, mockQuestion, mockRunning } from '~/utils/mock-chat'
+import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunning } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
 import { useReadOnly } from '~/composables/useReadOnly'
 
@@ -34,6 +34,65 @@ const viewStatus = computed(() => mock.value ? mockState.value.status : status.v
 const viewControls = computed(() => mock.value ? mockControls.value : controls.value)
 const mockWorking = computed(() => mock.value && mockState.value.status !== 'ready')
 const mockDisconnected = ref(false)
+const mockHasApproval = computed(() => mockControls.value.some(control => control.id === 'mock-approval'))
+const mockHasQuestion = computed(() => mockControls.value.some(control => control.id === 'mock-question'))
+
+// Streaming text, so caret/reflow/auto-follow can be judged instead of only the settled view.
+const STREAM_STEPS = [
+  'Checking the stream. ',
+  'A second sentence arrives while the viewport is pinned. ',
+  'Then a third, slightly longer one that has to wrap on a phone. ',
+  'And a fourth to make sure the follow behaviour still holds. '
+]
+let streamTimer: ReturnType<typeof setInterval> | undefined
+
+function stopStream() {
+  if (streamTimer) clearInterval(streamTimer)
+  streamTimer = undefined
+}
+
+function startStream() {
+  stopStream()
+  let step = 0
+  streamTimer = setInterval(() => {
+    if (!mock.value || step >= STREAM_STEPS.length) {
+      stopStream()
+      return
+    }
+    const fragment = STREAM_STEPS[step++]!
+    mockState.value = {
+      ...mockState.value,
+      messages: mockState.value.messages.map((message, index) => index === mockState.value.messages.length - 1
+        ? {
+            ...message,
+            parts: message.parts.map((part, partIndex) => part.type === 'text' && partIndex === 1
+              ? { ...part, text: part.text + fragment }
+              : part)
+          }
+        : message)
+    }
+  }, 400)
+}
+
+/** Stop shows the transition real turns have: tool → interrupted, status → ready. */
+function stopMockWorking() {
+  stopStream()
+  mockState.value = {
+    ...mockState.value,
+    status: 'ready',
+    activeId: null,
+    messages: mockState.value.messages.map(message => ({
+      ...message,
+      parts: message.parts.map((part) => {
+        if (part.type === 'data-tool' && part.data.state === 'running') {
+          return { ...part, data: { ...part.data, state: 'interrupted' as const } }
+        }
+        return part.type === 'text' || part.type === 'reasoning' ? { ...part, state: 'done' as const } : part
+      })
+    }))
+  }
+  setSessionActivity(id, null)
+}
 
 function toggleMock() {
   return navigateTo(mock.value ? `/chat/${id}` : `/chat/${id}?mock=1`)
@@ -49,14 +108,28 @@ function reconnect() {
 
 function toggleWorking() {
   if (mockWorking.value) {
-    mockState.value = transcriptState(mockMessages())
-    setSessionActivity(id, 'idle')
+    stopMockWorking()
     return
   }
-  mockState.value = transcriptState(mockRunning())
-  mockState.value = { ...mockState.value, status: 'streaming' }
+  // Append a running turn under the history: follow-scroll and growth need the tail.
+  mockState.value = { ...transcriptState(mockRunning()), status: 'streaming' }
   setSessionActivity(id, 'working')
+  startStream()
 }
+
+function toggleLongTranscript() {
+  stopMockWorking()
+  mockState.value = transcriptState(mockLongTranscript())
+}
+
+function clearMock() {
+  stopMockWorking()
+  mockState.value = transcriptState()
+}
+
+onBeforeUnmount(() => {
+  stopStream()
+})
 function toggleApproval() {
   mockControls.value = mockControls.value.some(control => control.id === 'mock-approval')
     ? mockControls.value.filter(control => control.id !== 'mock-approval')
@@ -217,6 +290,7 @@ onMounted(() => {
 })
 
 watch(mock, (value) => {
+  if (value && mockWorking.value) setSessionActivity(id, 'working')
   // The query changes on the same component instance, so the Suspense boundary does not
   // resolve again: re-run the measure-and-scroll step when the real chat comes back.
   if (value) historyReady.value = true
@@ -353,7 +427,7 @@ watch(hasContent, (value) => {
     <div class="mx-auto w-full max-w-3xl px-4">
       <ChatGatewayControls
         :controls="viewControls"
-        :disabled="readonly || (mock ? false : !attached)"
+        :disabled="readonly || (mock ? mockDisconnected : !attached)"
         @approve="onApprove"
         @answer="onAnswer"
       />
@@ -365,47 +439,78 @@ watch(hasContent, (value) => {
       </p>
     </div>
 
-    <div v-if="mock" class="mx-auto flex w-full max-w-3xl flex-wrap gap-2 px-4 pb-2">
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
+    <!-- One 28px icon row: the mock chrome must not steal the space it is meant to judge. -->
+    <div v-if="mock" class="mx-auto flex w-full max-w-3xl items-center gap-1 px-4 pb-2">
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md transition-colors"
+        :class="mockWorking ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
+        :aria-pressed="mockWorking"
+        :title="mockWorking ? 'Stop the simulated turn' : 'Simulate a running turn (streams text)'"
+        aria-label="Simulate work"
         @click="toggleWorking"
       >
-        {{ mockWorking ? 'Stop simulated work' : 'Simulate working' }}
-      </UButton>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
+        <UIcon :name="mockWorking ? 'i-lucide-square' : 'i-lucide-loader-circle'" class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md transition-colors"
+        :class="mockHasApproval ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
+        :aria-pressed="mockHasApproval"
+        :title="mockHasApproval ? 'Hide the approval card' : 'Show an approval card'"
+        aria-label="Approval card"
         @click="toggleApproval"
       >
-        Approval card
-      </UButton>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
+        <UIcon name="i-lucide-shield" class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md transition-colors"
+        :class="mockHasQuestion ? 'bg-white/10 text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
+        :aria-pressed="mockHasQuestion"
+        :title="mockHasQuestion ? 'Hide the clarify card' : 'Show a clarify card (single, multi, free text)'"
+        aria-label="Clarify card"
         @click="toggleQuestion"
       >
-        Question card
-      </UButton>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="soft"
+        <UIcon name="i-lucide-circle-help" class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md transition-colors"
+        :class="mockDisconnected ? 'bg-amber-400/15 text-amber-400' : 'text-neutral-400 hover:bg-white/5 hover:text-white'"
+        :aria-pressed="mockDisconnected"
+        :title="mockDisconnected ? 'Reconnect' : 'Simulate a dropped connection'"
+        aria-label="Simulated disconnect"
         @click="mockDisconnected = !mockDisconnected"
       >
-        {{ mockDisconnected ? 'Reconnect' : 'Simulate disconnect' }}
-      </UButton>
-      <span class="self-center text-[11px] text-neutral-500">Mock — nothing leaves this page</span>
+        <UIcon name="i-lucide-wifi-off" class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+        title="Load a long transcript (scroll and stickiness)"
+        aria-label="Long transcript"
+        @click="toggleLongTranscript"
+      >
+        <UIcon name="i-lucide-rows-3" class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+        title="Empty conversation state"
+        aria-label="Empty state"
+        @click="clearMock"
+      >
+        <UIcon name="i-lucide-square-dashed" class="size-4" />
+      </button>
+      <span class="ml-1 truncate text-[11px] text-neutral-500">Mock — no prompts, no model turns</span>
     </div>
 
     <ChatComposer
       v-model="input"
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
-      :disabled="readonly || (mock ? false : (!attached || historyPending))"
+      :disabled="readonly || (mock ? mockDisconnected : (!attached || historyPending))"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
     />

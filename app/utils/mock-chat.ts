@@ -21,16 +21,31 @@ const markdown = [
   'Trailing paragraph so the block spacing is visible.'
 ].join('\n')
 
-const runningTool = {
-  type: 'data-tool' as const,
-  data: {
-    callId: 'mock-running',
-    name: 'terminal',
-    label: 'sleep 40',
-    state: 'running' as const,
-    input: { command: 'sleep 40' }
+const runningTurn = (): ChatMessage[] => [
+  {
+    id: `mock-user-${Date.now()}`,
+    role: 'user',
+    parts: [{ type: 'text', text: 'Run it again, and keep me posted.' }]
+  },
+  {
+    id: `mock-assistant-${Date.now()}`,
+    role: 'assistant',
+    parts: [
+      { type: 'reasoning', text: 'Working on it.', state: 'streaming' },
+      { type: 'text', text: 'Running the command you asked for…', state: 'streaming' },
+      {
+        type: 'data-tool',
+        data: {
+          callId: 'mock-running',
+          name: 'terminal',
+          label: 'sleep 40',
+          state: 'running',
+          input: { command: 'sleep 40' }
+        }
+      }
+    ]
   }
-}
+]
 
 export function mockMessages(): ChatMessage[] {
   return [
@@ -74,18 +89,42 @@ export function mockMessages(): ChatMessage[] {
   ]
 }
 
+/** A running turn appended to the transcript, so follow-scroll and growth can be judged. */
 export function mockRunning(): ChatMessage[] {
-  return [
-    {
-      id: 'mock-assistant-live',
+  return [...mockMessages(), ...runningTurn()]
+}
+
+/** Many turns, to judge scroll, sticky composer overlap and the "Load older" rhythm. */
+export function mockLongTranscript(): ChatMessage[] {
+  const turns: ChatMessage[] = []
+  for (let index = 0; index < 14; index++) {
+    turns.push({
+      id: `mock-long-user-${index}`,
+      role: 'user',
+      parts: [{ type: 'text', text: `Check ${index + 1}: how does a longer prompt wrap on a narrow phone at this width?` }]
+    })
+    turns.push({
+      id: `mock-long-assistant-${index}`,
       role: 'assistant',
       parts: [
-        { type: 'reasoning', text: 'Working on it.', state: 'streaming' },
-        { type: 'text', text: 'Running the command you asked for…', state: 'streaming' },
-        runningTool
+        { type: 'reasoning', text: `Thinking about check ${index + 1}.`, state: 'done' },
+        {
+          type: 'data-tool',
+          data: {
+            callId: `mock-long-tool-${index}`,
+            name: 'search_files',
+            label: 'search_files',
+            state: 'completed',
+            input: { query: 'segment' },
+            output: 'src/segment.ts\nsrc/stream.ts',
+            duration: 0.2
+          }
+        },
+        { type: 'text', text: `Result ${index + 1}: two files matched, both listed above.`, state: 'done' }
       ]
-    }
-  ]
+    })
+  }
+  return turns
 }
 
 /** Shape the approval card expects; nothing is sent anywhere. */
@@ -93,7 +132,12 @@ export function mockApproval() {
   return {
     id: 'mock-approval',
     method: 'approval',
-    params: { session_id: 'mock', command: 'rm -rf build', description: 'Delete the build directory?', choices: ['once', 'session', 'deny'] },
+    params: {
+      session_id: 'mock',
+      command: 'rm -rf build',
+      description: 'Delete the build directory?',
+      choices: ['once', 'session', 'always', 'deny']
+    },
     replayed: false,
     respond: () => {},
     fail: () => {},

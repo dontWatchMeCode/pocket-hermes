@@ -12,6 +12,7 @@ const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const { pinned, toggle: togglePin } = usePins()
 const readonly = useReadOnly()
+const mock = computed(() => useRoute().query.mock === '1')
 
 function openSearch() {
   searchOpen.value = true
@@ -55,7 +56,7 @@ const nothingMatches = computed(() =>
 // touch too, which is the device this is built for.
 const prefetched = new Set<string>()
 function prefetch(id: string) {
-  if (id === useRoute().params.id || prefetched.has(id)) return
+  if (mock.value || id === useRoute().params.id || prefetched.has(id)) return
   prefetched.add(id)
   prefetchChat(id)
 }
@@ -143,9 +144,9 @@ function stateLabel(state: string) {
           :class="section.pinned
             ? 'text-(--ui-primary)'
             : 'text-neutral-500 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
-          :aria-label="readonly ? 'Pins are disabled in read-only mode' : (section.pinned ? 'Unpin chat' : 'Pin chat')"
-          :title="readonly ? 'Pins are disabled in read-only mode' : (section.pinned ? 'Unpin chat' : 'Pin chat')"
-          :disabled="readonly"
+          :aria-label="(readonly || mock) ? (mock ? 'Pins are disabled in mock mode' : 'Pins are disabled in read-only mode') : (section.pinned ? 'Unpin chat' : 'Pin chat')"
+          :title="(readonly || mock) ? (mock ? 'Pins are disabled in mock mode' : 'Pins are disabled in read-only mode') : (section.pinned ? 'Unpin chat' : 'Pin chat')"
+          :disabled="readonly || mock"
           @click.stop="!readonly && togglePin(session.id)"
         >
           <UIcon name="i-lucide-pin" class="size-3.5" />

@@ -6,6 +6,7 @@ const route = useRoute()
 const drawerOpen = ref(false)
 
 const activeId = computed(() => (route.params.id as string | undefined))
+const mock = computed(() => route.query.mock === '1')
 
 function newChat() {
   drawerOpen.value = false
@@ -14,7 +15,14 @@ function newChat() {
 
 function select(id: string) {
   drawerOpen.value = false
-  return navigateTo(`/chat/${id}`)
+  // Keep the mock view when moving between chats; otherwise the next Enter becomes a real turn.
+  return navigateTo(`/chat/${id}${mock.value ? '?mock=1' : ''}`)
+}
+
+function toggleMock() {
+  const id = activeId.value
+  if (!id) return
+  return navigateTo(`/chat/${id}${mock.value ? '' : '?mock=1'}`)
 }
 
 watch(() => route.fullPath, () => {
@@ -65,6 +73,19 @@ watch(() => route.fullPath, () => {
           @click="drawerOpen = true"
         />
         <span class="text-sm font-semibold">Hermes</span>
+        <button
+          v-if="activeId"
+          type="button"
+          class="grid size-7 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+          :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
+          :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no model turns'"
+          @click="toggleMock"
+        >
+          <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-4" />
+        </button>
+        <span v-if="mock" class="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
+          mock
+        </span>
       </header>
 
       <main class="flex min-h-0 flex-1 flex-col">
