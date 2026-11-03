@@ -29,7 +29,6 @@ function bucketFor(updatedAt: number, startOfToday: number, now: number): string
   return 'older'
 }
 
-/** Sidebar session list from the gateway, grouped by recency like a messenger. */
 export function useSessions() {
   const { data, refresh, pending, error } = useFetch<SessionSummary[]>('/api/sessions', {
     key: 'sessions',

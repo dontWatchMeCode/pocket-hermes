@@ -5,7 +5,7 @@ import { z } from 'zod'
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 const bodySchema = z.object({
-  // The AI SDK validates the parts it consumes; we bound the envelope here.
+  // Bound the envelope only; the SDK validates parts.
   messages: z.array(z.record(z.string(), z.unknown())).min(1).max(2000),
   sessionId: z.string().regex(SESSION_ID, 'Invalid session id').optional()
 })

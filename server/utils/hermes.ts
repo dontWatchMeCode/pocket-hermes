@@ -44,7 +44,6 @@ export function hermesHeaders(extra: Record<string, string> = {}): Record<string
   return { Authorization: `Bearer ${gatewayConfig().apiKey}`, ...extra }
 }
 
-/** GET against the gateway, throwing an HTTP error the client can display. */
 export async function hermesGet<T>(path: string): Promise<T> {
   const { baseUrl } = gatewayConfig()
   try {
@@ -54,8 +53,7 @@ export async function hermesGet<T>(path: string): Promise<T> {
     })) as T
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
-    // Upstream URL stays in the server log; the browser only needs "gateway failed".
-    // A 404 is an expected answer (unknown session), not an incident.
+    // Keep the upstream URL in the log; a 404 is an expected answer, not an incident.
     if (status !== 404) console.error(`[hermes] GET ${path} failed:`, err)
     throw createError({
       statusCode: status >= 400 && status < 600 ? status : 502,

@@ -21,10 +21,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
-  // Gateway-backed data: always the network, never the cache.
+  // Gateway data: network only.
   if (url.pathname.startsWith('/api/')) return
 
-  // Navigations: network first, last cached document when offline.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -40,7 +39,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Content-hashed build assets: cache first.
+  // Content-hashed: safe to cache first.
   if (url.pathname.startsWith('/_nuxt/') || url.pathname.startsWith('/icon-')) {
     event.respondWith(
       caches.match(request).then((hit) => {

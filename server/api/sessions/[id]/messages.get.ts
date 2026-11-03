@@ -1,6 +1,6 @@
 const PAGE = 500
 
-/** Rows the chat view must not show: machinery, not conversation. */
+// Machinery rows, not conversation.
 const HIDDEN_DISPLAY_KINDS = new Set(['hidden', 'async_delegation_complete'])
 
 function usable(m: HermesMessage): boolean {
