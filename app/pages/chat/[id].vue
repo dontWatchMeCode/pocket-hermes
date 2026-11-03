@@ -4,11 +4,10 @@ import { DefaultChatTransport, type UIMessage } from 'ai'
 
 const route = useRoute()
 const id = route.params.id as string
-const toast = useToast()
 const pending = useState<string>('pendingPrompt', () => '')
 const input = ref('')
 
-const { data } = await useFetch<{ id: string, messages: UIMessage[] }>(
+const { data, error: historyError } = await useFetch<{ id: string, messages: UIMessage[] }>(
   `/api/sessions/${id}/messages`,
   { key: `messages-${id}`, default: () => ({ id, messages: [] }) }
 )
@@ -22,17 +21,6 @@ const { messages, status, error, sendMessage, stop } = useChat({
   }),
   onFinish: () => {
     void refreshNuxtData('sessions')
-  },
-  onError(err) {
-    let message = err.message
-    if (message.startsWith('{')) {
-      try {
-        message = JSON.parse(message).message ?? message
-      } catch {
-        // keep raw text
-      }
-    }
-    toast.add({ description: message, icon: 'i-lucide-alert-circle', color: 'error', duration: 0 })
   }
 })
 
@@ -71,7 +59,17 @@ onMounted(() => {
 
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
-        <div v-if="!hasContent" class="flex flex-col items-center gap-2 py-16 text-center">
+        <div
+          v-if="historyError"
+          class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)"
+        >
+          Could not load this conversation's history — the gateway did not answer.
+          <button type="button" class="underline" @click="refreshNuxtData(`messages-${id}`)">
+            Retry
+          </button>
+        </div>
+
+        <div v-else-if="!hasContent" class="flex flex-col items-center gap-2 py-16 text-center">
           <p class="text-base font-medium text-neutral-300">
             New conversation
           </p>

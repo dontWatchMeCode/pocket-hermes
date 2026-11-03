@@ -106,5 +106,35 @@ pnpm build && PORT=3020 NUXT_HERMES_BASE_URL=http://127.0.0.1:8642 \
 The key is read server-side only (`runtimeConfig.hermesApiServerKey`); `.env` is gitignored
 and `.env.example` carries the two variable names.
 
+## Review round (qa-loop, 4 reviewers + glm validator)
+
+Findings that survived validation and are now fixed:
+
+1. **Stop was cosmetic.** `streamText` had no `abortSignal`, so closing the browser socket left
+   the run alive on the gateway and the "stopped" answer reappeared in full on reload. Now an
+   `AbortController` is bound to `event.node.res` close and passed to `streamText`. Verified:
+   a 60-number answer cut at 30 and persisted truncated; a normal turn still completes.
+2. **History silently truncated at 500 rows** (the gateway clamps its page size). `messages.get.ts`
+   now walks `offset` until a short page arrives and orders by row id. A 636-row session returns
+   61 usable messages instead of 46.
+3. **`last_activity_at` does not exist** — the gateway returns `last_active`, so the sidebar
+   ordered by creation time. Fixed, and the interface now says which field is real.
+4. **Every failure read "An error occurred."** — the AI SDK default `onError`. Now mapped to the
+   real message and logged server-side.
+5. **A failed history fetch rendered as "New conversation"**, and a failed session list as
+   "No sessions yet". Both now surface an error with a retry.
+6. **Machine rows leaked into the transcript**: `hidden` and `async_delegation_complete` rows are
+   dropped (but `internal_notification` is kept — real user prompts carry it).
+7. Guards: Host allowlist (`NUXT_ALLOWED_HOSTS`, empty = any), 2 MB body cap and 20 requests/min
+   on `/api/chat`, session ids restricted to `^[A-Za-z0-9_-]{1,128}$`, standard security headers.
+   Upstream URLs no longer travel to the browser in error payloads.
+8. Service worker no longer precaches `/` (it embedded session titles in Cache Storage); the shell
+   is cached on first navigation instead. Template residue removed (`striptags`, `date-fns`,
+   `motion-v`, `@vueuse/core`, dead vite/nitro flags).
+
+Rejected by the validator: duplicate `theme-color`/`viewport` metas (Unhead dedupes; SSR output has
+one of each). Deferred: `display_kind` tool rows and approvals (phase 4), bundling vitest — the
+reviewers listed nine concrete tests worth adding, none written yet.
+
 Reference: <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>
 

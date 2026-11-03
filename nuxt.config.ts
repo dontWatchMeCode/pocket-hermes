@@ -32,7 +32,20 @@ export default defineNuxtConfig({
   // Server-side only: the gateway key must never reach the client bundle.
   runtimeConfig: {
     hermesBaseUrl: 'http://127.0.0.1:8642',
-    hermesApiServerKey: ''
+    hermesApiServerKey: '',
+    // Comma-separated Host allowlist. Empty = accept any Host (tailnet-only deploy).
+    allowedHosts: ''
+  },
+
+  routeRules: {
+    '/**': {
+      headers: {
+        'content-security-policy': 'default-src \'self\'; frame-ancestors \'none\'; img-src \'self\' data:; style-src \'self\' \'unsafe-inline\'; script-src \'self\' \'unsafe-inline\'; connect-src \'self\'',
+        'x-frame-options': 'DENY',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer'
+      }
+    }
   },
 
   experimental: {
@@ -49,7 +62,7 @@ export default defineNuxtConfig({
 
   vite: {
     optimizeDeps: {
-      include: ['striptags']
+      include: []
     }
   },
 

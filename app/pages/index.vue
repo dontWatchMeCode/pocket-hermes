@@ -2,12 +2,19 @@
 const input = ref('')
 const pending = useState<string>('pendingPrompt', () => '')
 
+// crypto.randomUUID is gated on a secure context; a tailnet IP over plain http
+// throws and the typed message would be lost.
+function newSessionId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+}
+
 function submit() {
   const text = input.value.trim()
   if (!text) return
+  const id = newSessionId()
   pending.value = text
   input.value = ''
-  return navigateTo(`/chat/${crypto.randomUUID()}`)
+  return navigateTo(`/chat/${id}`)
 }
 </script>
 

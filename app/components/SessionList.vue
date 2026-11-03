@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ groups: SessionGroup[], activeId?: string }>()
+defineProps<{ groups: SessionGroup[], activeId?: string, error?: string }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
 </script>
 
@@ -31,7 +31,11 @@ const emit = defineEmits<{ newChat: [], select: [id: string] }>()
       </button>
     </div>
 
-    <p v-if="!groups.length" class="px-2 text-sm text-(--ui-text-dimmed)">
+    <p v-if="error" class="px-2 text-sm text-(--ui-error)">
+      {{ error }}
+    </p>
+
+    <p v-if="!groups.length && !error" class="px-2 text-sm text-neutral-500">
       No sessions yet.
     </p>
   </nav>

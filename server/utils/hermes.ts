@@ -9,7 +9,8 @@ export interface HermesSession {
   title: string | null
   source: string
   message_count: number
-  last_activity_at: number | null
+  /** Epoch seconds of the last turn. The gateway returns this, not last_activity_at. */
+  last_active: number | null
   started_at: number | null
 }
 
@@ -18,35 +19,51 @@ export interface HermesMessage {
   role: 'user' | 'assistant' | 'system' | 'tool'
   content: string | null
   tool_name: string | null
+  display_kind: string | null
   reasoning_content: string | null
   timestamp: number
 }
 
-function baseUrl(): string {
-  return (useRuntimeConfig().hermesBaseUrl || 'http://127.0.0.1:8642').replace(/\/+$/, '')
+interface GatewayConfig {
+  baseUrl: string
+  apiKey: string
 }
 
-export function hermesHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const key = useRuntimeConfig().hermesApiServerKey as string
-  if (!key) {
+function gatewayConfig(): GatewayConfig {
+  const config = useRuntimeConfig()
+  const apiKey = String(config.hermesApiServerKey ?? '')
+  if (!apiKey) {
     throw createError({
       statusCode: 500,
       statusMessage: 'NUXT_HERMES_API_SERVER_KEY is not set on the server'
     })
   }
-  return { Authorization: `Bearer ${key}`, ...extra }
+  return {
+    baseUrl: String(config.hermesBaseUrl || 'http://127.0.0.1:8642').replace(/\/+$/, ''),
+    apiKey
+  }
+}
+
+export function hermesHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return { Authorization: `Bearer ${gatewayConfig().apiKey}`, ...extra }
 }
 
 /** GET against the gateway, throwing an HTTP error the client can display. */
 export async function hermesGet<T>(path: string): Promise<T> {
+  const { baseUrl } = gatewayConfig()
   try {
-    return (await $fetch(`${baseUrl()}${path}`, { headers: hermesHeaders() })) as T
+    return (await $fetch(`${baseUrl}${path}`, {
+      headers: hermesHeaders(),
+      timeout: 20_000
+    })) as T
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
+    // The upstream URL and ofetch's message stay in the server log: they name
+    // internal topology, and the browser only needs to know the gateway failed.
+    console.error(`[hermes] GET ${path} failed:`, err)
     throw createError({
-      statusCode: status,
-      statusMessage: `Gateway request failed: ${path}`,
-      data: { path, cause: String((err as Error).message ?? err) }
+      statusCode: status >= 400 && status < 600 ? status : 502,
+      statusMessage: 'Gateway request failed'
     })
   }
 }
