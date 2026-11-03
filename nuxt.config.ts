@@ -34,7 +34,8 @@ export default defineNuxtConfig({
     hermesBaseUrl: 'http://127.0.0.1:8642',
     hermesApiServerKey: '',
     // Comma-separated Host allowlist. Empty = accept any Host (tailnet-only deploy).
-    allowedHosts: ''
+    allowedHosts: '',
+    logFile: '.data/logs/app.log'
   },
 
   routeRules: {

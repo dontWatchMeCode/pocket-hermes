@@ -62,6 +62,7 @@ export default defineEventHandler(async (event) => {
     abortSignal: controller.signal,
     onError: ({ error }) => {
       console.error('[hermes] chat turn failed:', error)
+      void logError({ source: 'chat', message: error instanceof Error ? error.message : String(error) })
     }
   })
 

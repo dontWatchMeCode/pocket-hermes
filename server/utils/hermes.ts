@@ -54,7 +54,10 @@ export async function hermesGet<T>(path: string): Promise<T> {
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode ?? 502
     // Keep the upstream URL in the log; a 404 is an expected answer, not an incident.
-    if (status !== 404) console.error(`[hermes] GET ${path} failed:`, err)
+    if (status !== 404) {
+      console.error(`[hermes] GET ${path} failed:`, err)
+      void logError({ source: 'gateway', path, status, message: (err as Error).message })
+    }
     throw createError({
       statusCode: status >= 400 && status < 600 ? status : 502,
       statusMessage: 'Gateway request failed'

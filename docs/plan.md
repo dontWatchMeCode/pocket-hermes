@@ -106,6 +106,12 @@ pnpm build && PORT=3020 NUXT_HERMES_BASE_URL=http://127.0.0.1:8642 \
 The key is read server-side only (`runtimeConfig.hermesApiServerKey`); `.env` is gitignored
 and `.env.example` carries the two variable names.
 
+Errors are appended to `.data/logs/app.log` as JSON lines (rotated to `app.log.1` at 2 MB):
+`{"ts","level","source","message","stack","path","method"}`. Sources: `server` (Nitro error hook),
+`client` (Vue errorHandler, window error, unhandledrejection → `POST /api/log`), `gateway`
+(upstream non-404 failures), `chat` (a turn that failed mid-stream). Override the path with
+`NUXT_LOG_FILE`.
+
 ## Review round (qa-loop, 4 reviewers + glm validator)
 
 Findings that survived validation and are now fixed:
