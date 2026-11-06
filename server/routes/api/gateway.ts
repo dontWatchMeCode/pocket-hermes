@@ -21,6 +21,7 @@ const MAX_BYTES = 2_000_000
 // Staging gets its own rate bucket; the four-file rule is the composer's, and the proxy
 // bounds abuse with the bucket instead of tracking per-session counts.
 const ATTACH_METHODS = new Set(['file.attach', 'image.attach'])
+const COMMAND_METHODS = new Set(['command.dispatch', 'slash.exec'])
 
 function refuse(peer: { send: (data: string) => void }, id: string | number, message: string) {
   peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message } }))
@@ -154,6 +155,10 @@ export default defineWebSocketHandler({
             // Cheapest checks first: a slow dashboard must not be dialled on every frame.
             if (!requestAllowed(`gateway-attach:${peer.remoteAddress ?? 'local'}`, 60)) throw new Error('Too many attachments')
             if (!(await isStagedUpload(String(params.path ?? '')))) throw new Error('Not a staged upload')
+          }
+          if (COMMAND_METHODS.has(method)
+            && !requestAllowed(`gateway-command:${peer.remoteAddress ?? 'local'}`, 30)) {
+            throw new Error('Too many commands')
           }
         }
       } catch {

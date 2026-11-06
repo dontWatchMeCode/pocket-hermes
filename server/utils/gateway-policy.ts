@@ -41,12 +41,28 @@ export const gatewayMethods = {
   'image.attach': z.object({ ...ref, path: stagedPath }).strict(),
   // Undo a staged image the user removed after a failed send. The path is the one the
   // gateway returned; it is session-scoped there, so this cannot reach another chat.
-  'image.detach': z.object({ ...ref, path: z.string().min(1).max(4096) }).strict()
+  'image.detach': z.object({ ...ref, path: z.string().min(1).max(4096) }).strict(),
+  // `/` and `@` completions. Reads only; execution is gated as a mutation below.
+  'complete.slash': z.object({ text: z.string().max(2_000).optional(), session_id: session.optional() }).strict(),
+  'complete.path': z.object({
+    word: z.string().max(2_000).optional(),
+    cwd: z.string().max(4_096).optional(),
+    session_id: session.optional()
+  }).strict(),
+  'command.dispatch': z.object({
+    name: z.string().min(1).max(200),
+    arg: z.string().max(20_000).optional(),
+    session_id: session.optional()
+  }).strict(),
+  'slash.exec': z.object({
+    session_id: session,
+    command: z.string().min(1).max(100_000)
+  }).strict()
 } as const
 
 // Read-only answers these instead of forwarding them; keep it beside the allowlist so a new
 // state-changing method cannot be added without a decision.
-export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock', 'file.attach', 'image.attach', 'image.detach'] as const
+export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock', 'file.attach', 'image.attach', 'image.detach', 'command.dispatch', 'slash.exec'] as const
 
 const envelope = z.object({
   jsonrpc: z.literal('2.0'),
