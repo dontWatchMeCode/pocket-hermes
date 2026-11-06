@@ -432,6 +432,7 @@ async function applyCommandResult(
   }
   if (result.type === 'send' || result.type === 'skill') {
     if (!result.message) {
+      if (!input.value) input.value = raw
       commandOutput.value = { name: `/${name}`, text: 'The command produced no message.' }
       return
     }

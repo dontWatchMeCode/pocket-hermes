@@ -198,6 +198,7 @@ onBeforeUnmount(() => {
         class="max-h-56 overflow-y-auto border-b border-(--ui-border) pb-1"
         role="listbox"
         aria-label="Completions"
+        :aria-busy="suggestionsLoading"
         data-testid="composer-suggestions"
       >
         <button
@@ -282,10 +283,9 @@ onBeforeUnmount(() => {
           rows="1"
           :disabled="locked"
           :placeholder="placeholder ?? 'Message Hermes…'"
-          role="combobox"
           aria-autocomplete="list"
-          :aria-expanded="suggestionsOpen"
-          :aria-controls="suggestionsOpen ? 'composer-suggestions' : undefined"
+          :aria-expanded="suggestionsOpen || suggestionsLoading"
+          :aria-controls="suggestionsOpen || suggestionsLoading ? 'composer-suggestions' : undefined"
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"

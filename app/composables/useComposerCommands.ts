@@ -10,7 +10,7 @@ export interface SuggestionRow {
   meta: string
   /** What the gateway asked us to insert (a ref, a command name, or an arg stub). */
   insert: string
-  /** 1-based column the accepted row replaces from; 1 means the whole trigger. */
+  /** 0-based column the accepted row replaces from; 1 means the whole trigger. */
   replaceFrom: number
 }
 
