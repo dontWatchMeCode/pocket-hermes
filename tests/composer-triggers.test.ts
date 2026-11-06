@@ -53,6 +53,9 @@ test('slash parsing is the one rule used by submit and execution', () => {
   assert.equal(parseSlashCommand('/'), null)
   assert.equal(parseSlashCommand('//help'), null)
   assert.equal(parseSlashCommand('/help\nmore'), null)
+  assert.equal(parseSlashCommand('/help\n').name, 'help')
+  assert.equal(parseSlashCommand('/help\r\n').name, 'help')
+  assert.equal(parseSlashCommand('/help  \n').arg, '')
 })
 
 test('only the generic dispatch refusal falls back to slash.exec', () => {

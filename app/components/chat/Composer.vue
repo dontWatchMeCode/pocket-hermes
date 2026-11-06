@@ -207,6 +207,7 @@ onBeforeUnmount(() => {
           type="button"
           role="option"
           :aria-selected="position === suggestionIndex"
+          tabindex="-1"
           :data-active="position === suggestionIndex"
           class="flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left"
           :class="position === suggestionIndex ? 'bg-white/10 text-white' : 'text-neutral-300 hover:bg-white/5'"
@@ -281,6 +282,13 @@ onBeforeUnmount(() => {
           rows="1"
           :disabled="locked"
           :placeholder="placeholder ?? 'Message Hermes…'"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="suggestionsOpen"
+          :aria-controls="suggestionsOpen ? 'composer-suggestions' : undefined"
+          :aria-activedescendant="suggestionsOpen && suggestionRows.length
+            ? `composer-suggestion-${suggestionIndex}`
+            : undefined"
           class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
           data-testid="composer-input"
           @keyup="onKeyup"

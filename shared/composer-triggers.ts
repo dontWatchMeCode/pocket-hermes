@@ -22,10 +22,12 @@ export interface ParsedSlashCommand {
 
 /** The one rule for "this prompt is a slash command": `/` at column 0. */
 export function parseSlashCommand(text: string): ParsedSlashCommand | null {
-  if (!text.startsWith('/') || text.startsWith('//')) return null
-  const match = /^\/([^\s/]+)(?:[ \t]+([\s\S]*))?$/.exec(text)
+  // A trailing newline from Shift+Enter must not turn a command into prose.
+  const line = text.trimEnd()
+  if (!line.startsWith('/') || line.startsWith('//')) return null
+  const match = /^\/([^\s/]+)(?:[ \t]+([\s\S]*))?$/.exec(line)
   if (!match) return null
-  return { name: match[1]!.toLowerCase(), arg: (match[2] ?? '').trim(), raw: text }
+  return { name: match[1]!.toLowerCase(), arg: (match[2] ?? '').trim(), raw: line }
 }
 
 function tokenEnd(text: string, caret: number): number {

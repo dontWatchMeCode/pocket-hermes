@@ -437,7 +437,7 @@ async function applyCommandResult(
     }
     // The transcript shows the invocation (`/skill`), the model receives the expansion.
     commandOutput.value = null
-    const sent = await sendMessage({ text: result.message, displayText: result.display ?? `/${name}` })
+    const sent = await sendMessage({ text: result.message, displayText: result.display ?? raw })
     if (!sent) {
       if (!input.value) input.value = raw
       commandOutput.value = { name: `/${name}`, text: `Could not send ${result.display ?? `/${name}`}.` }

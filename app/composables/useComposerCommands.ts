@@ -1,6 +1,6 @@
 import type { CompletionItem } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ComposerTrigger } from '~~/shared/composer-triggers'
-import { cleanCompletionLabel, composerTrigger, replaceRange } from '~~/shared/composer-triggers'
+import { cleanCompletionLabel, composerTrigger, insertCompletion, replaceRange } from '~~/shared/composer-triggers'
 import { onScopeDispose, watch } from 'vue'
 import { gatewayRequest } from './useGatewayConnection'
 
@@ -39,6 +39,7 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     index.value = 0
     trigger.value = null
     loading.value = false
+    queued = null
   }
 
   function refresh(text: string, caret: number) {
@@ -60,9 +61,12 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     rows.value = []
     index.value = 0
     open.value = false
+    const wasLoading = loading.value
     loading.value = true
     clearTimeout(timer)
-    if (loading.value && sequence > 0) queued = { text, caret }
+    // Only a change that arrived while a request was in flight needs a follow-up;
+    // queueing every refresh made an empty/erroring result re-arm itself forever.
+    if (wasLoading) queued = { text, caret }
     const token = ++sequence
     const latest = { text, caret }
     timer = setTimeout(() => void load(next, latest.text, token), 120)
@@ -117,12 +121,19 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     if (!row || !current) return null
     // `replace_from` is a 0-based column into the sent text (1 means "whole command").
     const trailing = row.insert.endsWith('/') ? '' : ' '
-    const insertion = `${current.kind === 'slash' && !row.insert.startsWith('/') && row.replaceFrom <= 1
+    const argument = current.kind === 'slash' && row.replaceFrom > 1
+    // A column past the token means the gateway counted a separator we do not have.
+    const separator = argument && row.replaceFrom > current.end ? ' ' : ''
+    const stub = current.kind === 'slash' && !row.insert.startsWith('/') && !argument
       ? `/${row.insert}`
-      : row.insert}${trailing}`
-    const start = current.kind === 'slash' && row.replaceFrom > 1
-      ? Math.min(Math.max(0, row.replaceFrom), current.end)
-      : current.start
+      : row.insert
+    const insertion = `${separator}${stub}${trailing}`
+    if (!argument) {
+      const result = insertCompletion(text, current, insertion)
+      close()
+      return result
+    }
+    const start = Math.min(row.replaceFrom, current.end)
     const result = replaceRange(text, start, current.end, insertion)
     close()
     return result
