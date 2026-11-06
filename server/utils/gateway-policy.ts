@@ -46,7 +46,6 @@ export const gatewayMethods = {
   'complete.slash': z.object({ text: z.string().max(2_000).optional(), session_id: session.optional() }).strict(),
   'complete.path': z.object({
     word: z.string().max(2_000).optional(),
-    cwd: z.string().max(4_096).optional(),
     session_id: session.optional()
   }).strict(),
   'command.dispatch': z.object({

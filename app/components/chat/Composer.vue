@@ -2,6 +2,7 @@
 import type { ComposerAttachment } from '~/composables/useChatAttachments'
 import type { SuggestionRow } from '~/composables/useComposerCommands'
 import { formatBytes, MAX_ATTACHMENTS } from '~~/shared/attachments'
+import { parseSlashCommand } from '~~/shared/composer-triggers'
 
 const modelValue = defineModel<string>({ default: '' })
 const props = defineProps<{
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const suggestionList = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 let dragDepth = 0
@@ -37,7 +39,10 @@ const busy = computed(() => ['submitted', 'streaming'].includes(props.status))
 const chips = computed(() => props.attachments ?? [])
 const locked = computed(() => !!props.disabled || !!props.sending)
 const canAddFiles = computed(() => !!props.canAttach && !locked.value)
-const canSend = computed(() => !locked.value && !busy.value && (!!modelValue.value.trim() || chips.value.length > 0))
+const commandLine = computed(() => !!parseSlashCommand(modelValue.value))
+const canSend = computed(() => !locked.value
+  && (commandLine.value || !busy.value)
+  && (!!modelValue.value.trim() || chips.value.length > 0))
 const suggestionRows = computed(() => props.suggestions ?? [])
 
 function resize() {
@@ -48,6 +53,11 @@ function resize() {
 }
 
 watch(modelValue, () => nextTick(resize))
+watch(() => props.suggestionIndex, async () => {
+  await nextTick()
+  const active = suggestionList.value?.querySelector('[data-active="true"]')
+  active?.scrollIntoView({ block: 'nearest' })
+})
 
 function emitCaret() {
   const el = textarea.value
@@ -60,21 +70,29 @@ function onInput() {
   emitCaret()
 }
 
+function onKeyup(event: KeyboardEvent) {
+  // Enter/Tab/Escape never move the caret, so they must never refresh a closed palette.
+  if (['Enter', 'Tab', 'Escape'].includes(event.key)) return
+  // Arrow keys only refresh while no palette is open (then they move the selection instead).
+  if (props.suggestionsOpen && ['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  emitCaret()
+}
+
 function onKeydown(event: KeyboardEvent) {
-  if (props.suggestionsOpen && !event.isComposing) {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  if ((props.suggestionsOpen || props.suggestionsLoading) && !event.isComposing) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      emit('suggestClose')
+      return
+    }
+    if (props.suggestionsOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       emit('suggestMove', event.key === 'ArrowDown' ? 1 : -1)
       return
     }
-    if (event.key === 'Enter' || event.key === 'Tab') {
+    if (props.suggestionsOpen && ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab')) {
       event.preventDefault()
       emit('suggestAccept')
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      emit('suggestClose')
       return
     }
   }
@@ -175,13 +193,21 @@ onBeforeUnmount(() => {
     >
       <div
         v-if="suggestionsOpen || suggestionsLoading"
+        id="composer-suggestions"
+        ref="suggestionList"
         class="max-h-56 overflow-y-auto border-b border-(--ui-border) pb-1"
+        role="listbox"
+        aria-label="Completions"
         data-testid="composer-suggestions"
       >
         <button
           v-for="(row, position) in suggestionRows"
+          :id="`composer-suggestion-${position}`"
           :key="row.id"
           type="button"
+          role="option"
+          :aria-selected="position === suggestionIndex"
+          :data-active="position === suggestionIndex"
           class="flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left"
           :class="position === suggestionIndex ? 'bg-white/10 text-white' : 'text-neutral-300 hover:bg-white/5'"
           @mousedown.prevent
@@ -257,7 +283,7 @@ onBeforeUnmount(() => {
           :placeholder="placeholder ?? 'Message Hermes…'"
           class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
           data-testid="composer-input"
-          @keyup="emitCaret"
+          @keyup="onKeyup"
           @click="emitCaret"
           @focus="emitCaret"
           @keydown="onKeydown"

@@ -2,7 +2,7 @@
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
-import { isBuiltinDispatchRefusal } from '~~/shared/composer-triggers'
+import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
@@ -28,12 +28,12 @@ const {
   refresh: refreshSuggestions,
   move: moveSuggestion,
   accept: acceptSuggestion,
-  acceptAt: acceptSuggestionAt,
   close: closeSuggestions
 } = useComposerCommands(
-  () => runtimeSession.value ?? (attached.value ? id : undefined),
+  () => runtimeSession.value,
   () => !mock.value && attached.value
 )
+const commandRunning = ref(false)
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
 
 async function dropAttachment(id: string) {
@@ -347,40 +347,35 @@ function onCaret(text: string, position: number) {
   refreshSuggestions(text, position)
 }
 
-function acceptSuggestionFromKeyboard() {
-  const result = acceptSuggestion(input.value, caret.value)
+function applySuggestion(position?: number) {
+  const result = acceptSuggestion(input.value, position)
   if (!result) return
   input.value = result.text
   caret.value = result.caret
   void nextTick(() => composer.value?.setCaret(result.caret))
 }
 
-function pickSuggestion(position: number) {
-  const result = acceptSuggestionAt(position, input.value, caret.value)
-  if (!result) return
-  input.value = result.text
-  caret.value = result.caret
-  void nextTick(() => composer.value?.setCaret(result.caret))
-}
-
-async function executeSlash(raw: string) {
-  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(raw)
-  if (!match) return false
-  const name = match[1]!.toLowerCase()
-  const arg = match[2]!.trim()
+async function executeSlash(command: { name: string, arg: string, raw: string }, depth = 0) {
+  const { name, arg, raw } = command
   if (['new', 'clear', 'reset'].includes(name)) {
     void navigateTo('/')
-    return true
+    return
   }
   if (name === 'stop') {
     stop()
-    return true
+    return
+  }
+  if (depth > 4) {
+    commandOutput.value = { name: `/${name}`, text: 'Alias loop: the command points back to itself.' }
+    return
   }
   const session = runtimeSession.value
   if (!session) {
     commandOutput.value = { name: `/${name}`, text: 'Reconnect to run commands.' }
-    return true
+    return
   }
+  commandRunning.value = true
+  commandOutput.value = { name: `/${name}`, text: 'Running…' }
   try {
     let result: CommandDispatchResult | SlashExecResult
     try {
@@ -395,27 +390,42 @@ async function executeSlash(raw: string) {
       if (!isBuiltinDispatchRefusal(message)) throw cause
       result = await gatewayRequest<SlashExecResult>('slash.exec', { session_id: session, command: raw }, 90_000)
     }
-    await applyCommandResult(name, arg, result)
+    await applyCommandResult(name, arg, raw, result, depth)
   } catch (cause) {
+    if (!input.value) input.value = raw
     commandOutput.value = {
       name: `/${name}`,
       text: cause instanceof Error ? cause.message : 'The command failed.'
     }
+  } finally {
+    commandRunning.value = false
   }
-  return true
 }
 
 async function applyCommandResult(
   name: string,
   arg: string,
-  result: CommandDispatchResult | SlashExecResult
+  raw: string,
+  result: CommandDispatchResult | SlashExecResult,
+  depth: number
 ) {
+  const warning = 'warning' in result ? result.warning : undefined
+  const extra = [warning, result.notice].filter(Boolean).join('\n\n')
   if (result.type === 'alias' && result.target) {
-    await executeSlash(`/${result.target}${arg ? ` ${arg}` : ''}`)
+    const target = result.target.trim().replace(/^\/+/, '')
+    const [targetName = target, ...rest] = target.split(/\s+/)
+    const nextArg = [rest.join(' '), arg].filter(Boolean).join(' ')
+    await executeSlash({ name: targetName.toLowerCase(), arg: nextArg, raw: `/${targetName}${nextArg ? ` ${nextArg}` : ''}` }, depth + 1)
     return
   }
   if (result.type === 'prefill') {
+    if (input.value.trim()) {
+      commandOutput.value = { name: `/${name}`, text: result.message ?? '' }
+      return
+    }
+    commandOutput.value = null
     input.value = result.message ?? ''
+    caret.value = input.value.length
     await nextTick()
     composer.value?.setCaret(input.value.length)
     return
@@ -425,13 +435,18 @@ async function applyCommandResult(
       commandOutput.value = { name: `/${name}`, text: 'The command produced no message.' }
       return
     }
-    const sent = await sendMessage({ text: result.message })
-    if (!sent) commandOutput.value = { name: `/${name}`, text: error.value?.message ?? 'Could not send the command.' }
+    // The transcript shows the invocation (`/skill`), the model receives the expansion.
+    commandOutput.value = null
+    const sent = await sendMessage({ text: result.message, displayText: result.display ?? `/${name}` })
+    if (!sent) {
+      if (!input.value) input.value = raw
+      commandOutput.value = { name: `/${name}`, text: `Could not send ${result.display ?? `/${name}`}.` }
+    }
     return
   }
   commandOutput.value = {
     name: `/${name}`,
-    text: (result.output ?? '').trim() || 'Command finished.'
+    text: [extra, (result.output ?? '').trim() || 'Command finished.'].filter(Boolean).join('\n\n')
   }
 }
 
@@ -440,11 +455,13 @@ function submit() {
   if (!text && !attachments.value.length) return
   if (readonly.value && !mock.value) return
   if (!mock.value && !attached.value) return
-  if (!mock.value && /^\/\S+/.test(text)) {
+  const command = mock.value ? null : parseSlashCommand(input.value)
+  if (command) {
+    if (commandRunning.value && !['stop', 'new', 'clear', 'reset'].includes(command.name)) return
     followBottom.value = true
     input.value = ''
     closeSuggestions()
-    void executeSlash(text)
+    void executeSlash(command)
     return
   }
   followBottom.value = true
@@ -730,8 +747,8 @@ watch(hasContent, (value) => {
       :suggestions-loading="suggestionsLoading"
       @caret="onCaret"
       @suggest-move="moveSuggestion"
-      @suggest-accept="acceptSuggestionFromKeyboard"
-      @suggest-pick="pickSuggestion"
+      @suggest-accept="applySuggestion()"
+      @suggest-pick="applySuggestion"
       @suggest-close="closeSuggestions"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"

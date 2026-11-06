@@ -336,10 +336,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     return true
   }
 
-  async function sendMessage({ text, attachments = [] }: { text: string, attachments?: ComposerAttachment[] }) {
+  async function sendMessage({ text, displayText, attachments = [] }: { text: string, displayText?: string, attachments?: ComposerAttachment[] }) {
     if (!attached.value || !runtimeId || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
-    const visible = text.trim()
-    if (!visible && !attachments.length) return false
+    const transport = text.trim()
+    // Expansions (skills) go to the model; the transcript shows the invocation.
+    const visible = (displayText ?? text).trim()
+    if (!transport && !attachments.length) return false
     // Pin the send to the runtime it started on: a drop mid-staging must not stage into one
     // session and submit into another.
     const targetSession = runtimeId
@@ -362,7 +364,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         refs.push(staged.ref)
         ensureLive()
       }
-      const prompt = promptWithAttachments(visible, refs)
+      const prompt = promptWithAttachments(transport, refs)
       if (!prompt) throw new Error(`${attachments[0]?.name ?? 'That file'} produced no reference to send.`)
       ensureLive()
       localId = randomId()

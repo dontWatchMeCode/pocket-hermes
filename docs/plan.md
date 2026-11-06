@@ -105,13 +105,20 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   with no upload or attach traffic.
 - Composer commands: `/` opens a debounced `complete.slash` palette (commands, aliases and
   project skills; the gateway ranks them), and `@` opens `complete.path` for `@file:`/`@folder:`/
-  `@url:`/`@image:`/`@tool:`/`@git:` refs plus `@diff`/`@staged`. ↑/↓ moves, Enter/Tab accepts,
-  Esc closes; accepted rows replace the typed token (arg completions use `replace_from`).
-  `/new`, `/clear`, `/reset` and `/stop` run locally; everything else goes through
-  `command.dispatch`, falling back to `slash.exec` when the gateway says it is not a quick/
-  plugin/skill command. `exec`/`plugin` output appears in a dismissible panel, `send`/`skill`
-  becomes a prompt, `prefill` fills the composer and aliases re-dispatch. Read-only refuses the
-  executing RPCs, and mock mode opens no palette at all.
+  `@url:`/`@image:`/`@tool:`/`@git:` refs plus `@diff`/`@staged`. ↑/↓ moves the highlighted row
+  (scrolled into view), Enter/Tab accepts, Esc closes — even while a completion request is
+  pending — and stays closed; accepted rows replace the whole token even from a caret inside
+  it, and arg completions use the server's 0-based `replace_from`. A completion response that
+  lands after a newer query or a dismissal is discarded.
+  `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
+  else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
+  is not a quick/plugin/skill command. `exec`/`plugin` output appears in a dismissible panel
+  (warning and notice lines included), one remote command at a time with a `Running…` panel;
+  `send`/`skill` becomes a prompt (the transcript shows the invocation, never the expanded
+  skill body), `prefill` fills the composer only when it is blank, and aliases re-dispatch with
+  a depth cap. A failed command restores the typed draft. Read-only allows completions but
+  refuses the executing RPCs, and mock mode opens no palette at all. Commands live inside a
+  session: the new-chat composer on `/` still sends plain text (it has no attached session yet).
 - Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
   small prop filter that drops `as`, `style`, `srcset` and `poster`.
@@ -122,9 +129,10 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   temp file per save and a 2 KB body cap, so a stale browser cannot drop another client's pins;
   a corrupt file is renamed to `.corrupt` rather than overwritten.
 - `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
-  `session.create`, `session.interrupt`, `clarify.lock`, every approval/answer frame and pin
-  writes; the composer/Stop/answer controls and the paperclip are disabled, and the sidebar shows
-  a read-only badge.
+  `session.create`, `session.interrupt`, `clarify.lock`, command execution
+  (`command.dispatch`/`slash.exec`; `/` and `@` completions still resolve), every
+  approval/answer frame and pin writes; the composer/Stop/answer controls and the paperclip are
+  disabled, and the sidebar shows a read-only badge.
   Reads, live events and mock mode still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
   composer with the real error — close code and reason included — and a Reconnect button; the
@@ -203,7 +211,10 @@ not reaching the request no longer apply.
   instead of closing the socket, so one bad request does not cost the event stream.
   `file.attach` / `image.attach` have their own 60/min per-IP bucket and must name a path under
   this box's staging root — the four-file limit is the composer's, not a per-session server
-  counter. Upstream frames over 2 MB (by bytes) are dropped, but a dropped response still sends
+  counter. `command.dispatch` / `slash.exec` are capped at 30/min and `complete.slash` /
+  `complete.path` at 600/min (reads, so refetching a palette is cheap); the completion schemas
+  take `text`/`word` plus an optional `session_id` and no `cwd`. Upstream frames over 2 MB (by
+  bytes) are dropped, but a dropped response still sends
   an error that settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
   server-request ownership set is capped at 512 entries.
 
@@ -226,7 +237,7 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs 50 Node built-in tests in eight files: history mapping/pagination
+- `pnpm test` runs 52 Node built-in tests in eight files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas

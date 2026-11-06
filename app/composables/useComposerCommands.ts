@@ -1,6 +1,7 @@
 import type { CompletionItem } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ComposerTrigger } from '~~/shared/composer-triggers'
-import { composerTrigger, insertCompletion } from '~~/shared/composer-triggers'
+import { cleanCompletionLabel, composerTrigger, replaceRange } from '~~/shared/composer-triggers'
+import { onScopeDispose, watch } from 'vue'
 import { gatewayRequest } from './useGatewayConnection'
 
 export interface SuggestionRow {
@@ -20,10 +21,18 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
   const index = ref(0)
   const loading = ref(false)
   const trigger = shallowRef<ComposerTrigger | null>(null)
+  onScopeDispose(close)
+  watch(enabled, (on) => {
+    if (!on) close()
+  })
+
   let timer: ReturnType<typeof setTimeout> | undefined
   let sequence = 0
+  let queued: { caret: number, text: string } | null = null
 
   function close() {
+    // Bump the token: an RPC already in flight must not reopen what the user closed.
+    sequence++
     clearTimeout(timer)
     open.value = false
     rows.value = []
@@ -42,10 +51,21 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
       close()
       return
     }
+    // Same token while a request is pending: keystrokes (input + keyup) must not
+    // restart the fetch or reset the highlighted row.
+    if (trigger.value?.kind === next.kind && trigger.value.query === next.query
+      && trigger.value.start === next.start && trigger.value.end === next.end
+      && (open.value || loading.value)) return
     trigger.value = next
+    rows.value = []
+    index.value = 0
+    open.value = false
+    loading.value = true
     clearTimeout(timer)
+    if (loading.value && sequence > 0) queued = { text, caret }
     const token = ++sequence
-    timer = setTimeout(() => void load(next, text, token), 120)
+    const latest = { text, caret }
+    timer = setTimeout(() => void load(next, latest.text, token), 120)
   }
 
   async function load(next: ComposerTrigger, text: string, token: number) {
@@ -65,8 +85,8 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
       const replaceFrom = 'replace_from' in result && typeof result.replace_from === 'number' ? result.replace_from : 1
       rows.value = (result.items ?? []).slice(0, 20).map((item, position) => ({
         id: `${item.text}|${position}`,
-        label: item.display || (next.kind === 'slash' ? `/${item.text}` : item.text),
-        meta: item.meta ?? '',
+        label: cleanCompletionLabel(item.display || (next.kind === 'slash' ? `/${item.text}` : item.text)),
+        meta: cleanCompletionLabel(item.meta ?? ''),
         insert: item.text,
         replaceFrom
       }))
@@ -77,7 +97,12 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
       rows.value = []
       open.value = false
     } finally {
-      if (token === sequence) loading.value = false
+      if (token === sequence) {
+        loading.value = false
+        const next = queued
+        queued = null
+        if (next) refresh(next.text, next.caret)
+      }
     }
   }
 
@@ -86,28 +111,22 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     index.value = (index.value + delta + rows.value.length) % rows.value.length
   }
 
-  function acceptAt(position: number, text: string, caret: number): { caret: number, text: string } | null {
-    index.value = position
-    return accept(text, caret)
-  }
-
-  function accept(text: string, caret: number): { caret: number, text: string } | null {
-    const row = rows.value[index.value]
+  function accept(text: string, position = index.value): { caret: number, text: string } | null {
+    const row = rows.value[position]
     const current = trigger.value
     if (!row || !current) return null
-    let insertion: string
-    if (current.kind === 'mention') {
-      insertion = `${row.insert} `
-    } else if (row.replaceFrom > 1) {
-      // Arg completion: the row carries only the argument stub.
-      insertion = `${text.slice(0, row.replaceFrom - 1)}${row.insert} `
-    } else {
-      insertion = `${row.insert.startsWith('/') ? row.insert : `/${row.insert}`} `
-    }
-    const result = insertCompletion(text, current, caret, insertion)
+    // `replace_from` is a 0-based column into the sent text (1 means "whole command").
+    const trailing = row.insert.endsWith('/') ? '' : ' '
+    const insertion = `${current.kind === 'slash' && !row.insert.startsWith('/') && row.replaceFrom <= 1
+      ? `/${row.insert}`
+      : row.insert}${trailing}`
+    const start = current.kind === 'slash' && row.replaceFrom > 1
+      ? Math.min(Math.max(0, row.replaceFrom), current.end)
+      : current.start
+    const result = replaceRange(text, start, current.end, insertion)
     close()
     return result
   }
 
-  return { accept, acceptAt, close, index, loading, move, open, refresh, rows, trigger }
+  return { accept, close, index, loading, move, open, refresh, rows }
 }

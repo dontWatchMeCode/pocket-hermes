@@ -22,6 +22,7 @@ const MAX_BYTES = 2_000_000
 // bounds abuse with the bucket instead of tracking per-session counts.
 const ATTACH_METHODS = new Set(['file.attach', 'image.attach'])
 const COMMAND_METHODS = new Set(['command.dispatch', 'slash.exec'])
+const COMPLETE_METHODS = new Set(['complete.slash', 'complete.path'])
 
 function refuse(peer: { send: (data: string) => void }, id: string | number, message: string) {
   peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message } }))
@@ -159,6 +160,10 @@ export default defineWebSocketHandler({
           if (COMMAND_METHODS.has(method)
             && !requestAllowed(`gateway-command:${peer.remoteAddress ?? 'local'}`, 30)) {
             throw new Error('Too many commands')
+          }
+          if (COMPLETE_METHODS.has(method)
+            && !requestAllowed(`gateway-complete:${peer.remoteAddress ?? 'local'}`, 600)) {
+            throw new Error('Too many completions')
           }
         }
       } catch {
