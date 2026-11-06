@@ -1,4 +1,5 @@
-import { gatewayAuthenticator } from '../../utils/gateway-auth'
+import { dashboard } from '../../utils/dashboard'
+import { isStagedUpload } from '../../utils/uploads'
 import { gatewayRequest, MUTATION_METHODS } from '../../utils/gateway-policy'
 import { originAllowed } from '../../utils/host'
 import { requestAllowed } from '../../utils/request-limit'
@@ -7,7 +8,8 @@ import { isReadOnly } from '../../utils/readonly'
 // Methods that change state on the box. Read-only mode answers them without forwarding.
 const MUTATIONS = new Set<string>(MUTATION_METHODS)
 
-let authenticate: ReturnType<typeof gatewayAuthenticator> | undefined
+let authenticate: (() => Promise<string>) | undefined
+
 const connections = new Map<string, {
   upstream?: WebSocket
   ready: Promise<void>
@@ -16,6 +18,9 @@ const connections = new Map<string, {
   requests: Set<string>
 }>()
 const MAX_BYTES = 2_000_000
+// Staging gets its own rate bucket; the four-file rule is the composer's, and the proxy
+// bounds abuse with the bucket instead of tracking per-session counts.
+const ATTACH_METHODS = new Set(['file.attach', 'image.attach'])
 
 function refuse(peer: { send: (data: string) => void }, id: string | number, message: string) {
   peer.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32001, message } }))
@@ -41,11 +46,7 @@ export default defineWebSocketHandler({
     }
     connections.set(peer.id, connection)
     connection.ready = (async () => {
-      authenticate ??= gatewayAuthenticator({
-        baseUrl: String(useRuntimeConfig().hermesDashboardUrl),
-        username: process.env.HERMES_DASHBOARD_BASIC_AUTH_USERNAME ?? '',
-        password: process.env.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD ?? ''
-      })
+      authenticate ??= dashboard().ticketUrl
       const url = await authenticate()
       if (connection.closed) return
       const upstream = new WebSocket(url)
@@ -144,8 +145,15 @@ export default defineWebSocketHandler({
             || (!('result' in value) && !('error' in value))) throw new Error('Unknown server request')
         } else {
           value = gatewayRequest(value)
-          if (value.method === 'prompt.submit' || value.method === 'session.create') {
+          const method = String(value.method)
+          const params = value.params as Record<string, unknown>
+          if (method === 'prompt.submit' || method === 'session.create') {
             if (!requestAllowed(`gateway-submit:${peer.remoteAddress ?? 'local'}`, 20)) throw new Error('Too many submissions')
+          }
+          if (ATTACH_METHODS.has(method)) {
+            // Cheapest checks first: a slow dashboard must not be dialled on every frame.
+            if (!requestAllowed(`gateway-attach:${peer.remoteAddress ?? 'local'}`, 60)) throw new Error('Too many attachments')
+            if (!(await isStagedUpload(String(params.path ?? '')))) throw new Error('Not a staged upload')
           }
         }
       } catch {

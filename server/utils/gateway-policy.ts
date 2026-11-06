@@ -1,8 +1,15 @@
 import { z } from 'zod'
 
+import { attachmentNameProblem, isUploadPath, MAX_ATTACHMENT_NAME } from '../../shared/attachments.ts'
 import { SESSION_ID } from './session-id.ts'
 
 const session = z.string().regex(SESSION_ID)
+// The name is echoed into the gateway-built reference, so path separators and control
+// characters have no business here. 255 bytes is the gateway's own filename cap.
+const attachmentName = z.string().trim().min(1).max(MAX_ATTACHMENT_NAME)
+  .refine(name => attachmentNameProblem(name) === null, 'Invalid file name')
+// Only the path Nitro staged can be attached; the browser cannot name a server file.
+const stagedPath = z.string().max(4096).refine(isUploadPath, 'Not a staged upload')
 const ref = { session_id: session }
 /** Allowlisted methods, with the ones that change state on the box marked alongside. */
 export const gatewayMethods = {
@@ -27,12 +34,19 @@ export const gatewayMethods = {
     request_id: z.string().min(1).max(200),
     question_id: z.string().min(1).max(200),
     answer: z.string().max(20_000).nullable()
-  }).strict()
+  }).strict(),
+  // Staging is path-only: Nitro uploads the bytes and the browser just echoes the path it
+  // was given. Inline data URLs are deliberately absent from this surface.
+  'file.attach': z.object({ ...ref, name: attachmentName, path: stagedPath }).strict(),
+  'image.attach': z.object({ ...ref, path: stagedPath }).strict(),
+  // Undo a staged image the user removed after a failed send. The path is the one the
+  // gateway returned; it is session-scoped there, so this cannot reach another chat.
+  'image.detach': z.object({ ...ref, path: z.string().min(1).max(4096) }).strict()
 } as const
 
 // Read-only answers these instead of forwarding them; keep it beside the allowlist so a new
 // state-changing method cannot be added without a decision.
-export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock'] as const
+export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock', 'file.attach', 'image.attach', 'image.detach'] as const
 
 const envelope = z.object({
   jsonrpc: z.literal('2.0'),
