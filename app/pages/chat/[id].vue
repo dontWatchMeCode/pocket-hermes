@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
+import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
+import { isBuiltinDispatchRefusal } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
+import { useComposerCommands } from '~/composables/useComposerCommands'
+import { gatewayRequest } from '~/composables/useGatewayConnection'
 import { useReadOnly } from '~/composables/useReadOnly'
 
 const route = useRoute()
@@ -13,6 +17,23 @@ const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const input = ref('')
+const composer = ref<{ setCaret: (position: number) => void } | null>(null)
+const caret = ref(0)
+const commandOutput = ref<{ name: string, text: string } | null>(null)
+const {
+  open: suggestionsOpen,
+  rows: suggestions,
+  index: suggestionIndex,
+  loading: suggestionsLoading,
+  refresh: refreshSuggestions,
+  move: moveSuggestion,
+  accept: acceptSuggestion,
+  acceptAt: acceptSuggestionAt,
+  close: closeSuggestions
+} = useComposerCommands(
+  () => runtimeSession.value ?? (attached.value ? id : undefined),
+  () => !mock.value && attached.value
+)
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
 
 async function dropAttachment(id: string) {
@@ -36,7 +57,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
@@ -321,13 +342,114 @@ function onScroll() {
 const { sessions } = useSessions()
 const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? 'New conversation')
 
+function onCaret(text: string, position: number) {
+  caret.value = position
+  refreshSuggestions(text, position)
+}
+
+function acceptSuggestionFromKeyboard() {
+  const result = acceptSuggestion(input.value, caret.value)
+  if (!result) return
+  input.value = result.text
+  caret.value = result.caret
+  void nextTick(() => composer.value?.setCaret(result.caret))
+}
+
+function pickSuggestion(position: number) {
+  const result = acceptSuggestionAt(position, input.value, caret.value)
+  if (!result) return
+  input.value = result.text
+  caret.value = result.caret
+  void nextTick(() => composer.value?.setCaret(result.caret))
+}
+
+async function executeSlash(raw: string) {
+  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(raw)
+  if (!match) return false
+  const name = match[1]!.toLowerCase()
+  const arg = match[2]!.trim()
+  if (['new', 'clear', 'reset'].includes(name)) {
+    void navigateTo('/')
+    return true
+  }
+  if (name === 'stop') {
+    stop()
+    return true
+  }
+  const session = runtimeSession.value
+  if (!session) {
+    commandOutput.value = { name: `/${name}`, text: 'Reconnect to run commands.' }
+    return true
+  }
+  try {
+    let result: CommandDispatchResult | SlashExecResult
+    try {
+      result = await gatewayRequest<CommandDispatchResult>('command.dispatch', {
+        name,
+        ...(arg ? { arg } : {}),
+        session_id: session
+      }, 60_000)
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : ''
+      // Built-ins are not quick/plugin/skill commands: the worker path serves them.
+      if (!isBuiltinDispatchRefusal(message)) throw cause
+      result = await gatewayRequest<SlashExecResult>('slash.exec', { session_id: session, command: raw }, 90_000)
+    }
+    await applyCommandResult(name, arg, result)
+  } catch (cause) {
+    commandOutput.value = {
+      name: `/${name}`,
+      text: cause instanceof Error ? cause.message : 'The command failed.'
+    }
+  }
+  return true
+}
+
+async function applyCommandResult(
+  name: string,
+  arg: string,
+  result: CommandDispatchResult | SlashExecResult
+) {
+  if (result.type === 'alias' && result.target) {
+    await executeSlash(`/${result.target}${arg ? ` ${arg}` : ''}`)
+    return
+  }
+  if (result.type === 'prefill') {
+    input.value = result.message ?? ''
+    await nextTick()
+    composer.value?.setCaret(input.value.length)
+    return
+  }
+  if (result.type === 'send' || result.type === 'skill') {
+    if (!result.message) {
+      commandOutput.value = { name: `/${name}`, text: 'The command produced no message.' }
+      return
+    }
+    const sent = await sendMessage({ text: result.message })
+    if (!sent) commandOutput.value = { name: `/${name}`, text: error.value?.message ?? 'Could not send the command.' }
+    return
+  }
+  commandOutput.value = {
+    name: `/${name}`,
+    text: (result.output ?? '').trim() || 'Command finished.'
+  }
+}
+
 function submit() {
   const text = input.value.trim()
   if (!text && !attachments.value.length) return
   if (readonly.value && !mock.value) return
   if (!mock.value && !attached.value) return
+  if (!mock.value && /^\/\S+/.test(text)) {
+    followBottom.value = true
+    input.value = ''
+    closeSuggestions()
+    void executeSlash(text)
+    return
+  }
   followBottom.value = true
   input.value = ''
+  closeSuggestions()
   if (mock.value) {
     mockState.value = {
       ...mockState.value,
@@ -526,6 +648,26 @@ watch(hasContent, (value) => {
       <p v-if="attachmentError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ attachmentError }}
       </p>
+      <div
+        v-if="commandOutput"
+        class="mb-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2"
+        role="status"
+      >
+        <div class="flex items-center gap-2">
+          <p class="text-[11px] font-semibold tracking-wide text-neutral-400 uppercase">
+            {{ commandOutput.name }}
+          </p>
+          <button
+            type="button"
+            class="ml-auto text-xs text-neutral-500 hover:text-white"
+            aria-label="Dismiss command output"
+            @click="commandOutput = null"
+          >
+            Dismiss
+          </button>
+        </div>
+        <pre class="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-neutral-300">{{ commandOutput.text }}</pre>
+      </div>
       <p v-if="!mock && (uncertain || uncertainPrompt)" class="pb-2 text-sm text-amber-400" role="status">
         A previous submission could not be confirmed. Check history before sending it again.
         <button
@@ -574,6 +716,7 @@ watch(hasContent, (value) => {
     </div>
 
     <ChatComposer
+      ref="composer"
       v-model="input"
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
@@ -581,6 +724,15 @@ watch(hasContent, (value) => {
       :sending="!mock && sending"
       :attachments="attachments"
       :can-attach="!readonly || mock"
+      :suggestions="suggestions"
+      :suggestion-index="suggestionIndex"
+      :suggestions-open="suggestionsOpen"
+      :suggestions-loading="suggestionsLoading"
+      @caret="onCaret"
+      @suggest-move="moveSuggestion"
+      @suggest-accept="acceptSuggestionFromKeyboard"
+      @suggest-pick="pickSuggestion"
+      @suggest-close="closeSuggestions"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
       @add-files="addAttachments"

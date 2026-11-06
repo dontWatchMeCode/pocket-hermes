@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ComposerAttachment } from '~/composables/useChatAttachments'
+import type { SuggestionRow } from '~/composables/useComposerCommands'
 import { formatBytes, MAX_ATTACHMENTS } from '~~/shared/attachments'
 
 const modelValue = defineModel<string>({ default: '' })
@@ -11,8 +12,22 @@ const props = defineProps<{
   sending?: boolean
   attachments?: ComposerAttachment[]
   canAttach?: boolean
+  suggestions?: SuggestionRow[]
+  suggestionIndex?: number
+  suggestionsOpen?: boolean
+  suggestionsLoading?: boolean
 }>()
-const emit = defineEmits<{ submit: [], stop: [], addFiles: [files: File[]], removeAttachment: [id: string] }>()
+const emit = defineEmits<{
+  submit: []
+  stop: []
+  addFiles: [files: File[]]
+  removeAttachment: [id: string]
+  caret: [text: string, position: number]
+  suggestMove: [delta: number]
+  suggestAccept: []
+  suggestPick: [index: number]
+  suggestClose: []
+}>()
 
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -23,6 +38,7 @@ const chips = computed(() => props.attachments ?? [])
 const locked = computed(() => !!props.disabled || !!props.sending)
 const canAddFiles = computed(() => !!props.canAttach && !locked.value)
 const canSend = computed(() => !locked.value && !busy.value && (!!modelValue.value.trim() || chips.value.length > 0))
+const suggestionRows = computed(() => props.suggestions ?? [])
 
 function resize() {
   const el = textarea.value
@@ -33,12 +49,49 @@ function resize() {
 
 watch(modelValue, () => nextTick(resize))
 
+function emitCaret() {
+  const el = textarea.value
+  if (!el) return
+  emit('caret', modelValue.value, el.selectionStart ?? modelValue.value.length)
+}
+
+function onInput() {
+  resize()
+  emitCaret()
+}
+
 function onKeydown(event: KeyboardEvent) {
+  if (props.suggestionsOpen && !event.isComposing) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      emit('suggestMove', event.key === 'ArrowDown' ? 1 : -1)
+      return
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      event.preventDefault()
+      emit('suggestAccept')
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      emit('suggestClose')
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
     send()
   }
 }
+
+function setCaret(position: number) {
+  const el = textarea.value
+  if (!el) return
+  el.focus()
+  el.setSelectionRange(position, position)
+}
+
+defineExpose({ setCaret })
 
 function send() {
   if (!canSend.value) return
@@ -120,6 +173,28 @@ onBeforeUnmount(() => {
       class="flex flex-col gap-1.5 rounded-3xl border bg-(--ui-bg-elevated) px-3 py-2 shadow-sm transition-colors focus-within:border-(--ui-border-accented)"
       :class="dragging ? 'border-(--ui-primary)' : 'border-(--ui-border)'"
     >
+      <div
+        v-if="suggestionsOpen || suggestionsLoading"
+        class="max-h-56 overflow-y-auto border-b border-(--ui-border) pb-1"
+        data-testid="composer-suggestions"
+      >
+        <button
+          v-for="(row, position) in suggestionRows"
+          :key="row.id"
+          type="button"
+          class="flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left"
+          :class="position === suggestionIndex ? 'bg-white/10 text-white' : 'text-neutral-300 hover:bg-white/5'"
+          @mousedown.prevent
+          @click="emit('suggestPick', position)"
+        >
+          <span class="shrink-0 text-[13px] font-medium">{{ row.label }}</span>
+          <span class="min-w-0 flex-1 truncate text-[11px] text-neutral-500">{{ row.meta }}</span>
+        </button>
+        <p v-if="suggestionsLoading && !suggestionRows.length" class="px-2 py-1.5 text-[11px] text-neutral-500">
+          Searching…
+        </p>
+      </div>
+
       <!-- Chips stay above the text so the input never jumps when a file is added. -->
       <div v-if="chips.length" class="flex flex-wrap gap-1.5 pt-0.5" data-testid="composer-attachments">
         <div
@@ -182,8 +257,11 @@ onBeforeUnmount(() => {
           :placeholder="placeholder ?? 'Message Hermes…'"
           class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
           data-testid="composer-input"
+          @keyup="emitCaret"
+          @click="emitCaret"
+          @focus="emitCaret"
           @keydown="onKeydown"
-          @input="resize"
+          @input="onInput"
           @paste="onPaste"
         />
 

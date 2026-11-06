@@ -33,6 +33,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   const model = ref('hermes-agent')
   const controls = shallowRef<ServerRequest[]>([])
   const uncertainPrompt = ref('')
+  // Runtime id for RPCs that need the live session (commands, completions).
+  const runtimeSession = ref<string>()
   // One lock at a time: a double tap must not race two answers for the same card.
   const answering = ref(false)
   // An attachment-only turn has no text to show, but its outcome still matters.
@@ -109,6 +111,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       })
       if (stale()) return
       runtimeId = snapshot.session_id
+      runtimeSession.value = runtimeId
       if (!runtimeId) throw new Error('Gateway returned no runtime session id')
       // Requests replayed before the resume answer are already in `controls`; anything from
       // the previous chat this socket stayed attached to does not belong on this one.
@@ -174,6 +177,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       attachGeneration++
       attached.value = false
       runtimeId = undefined
+      runtimeSession.value = undefined
       // Keep the cards mounted so half-typed clarify answers survive the reconnect.
       setSessionActivity(id, null)
       if (!disposed) {
@@ -256,6 +260,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     unsubscribe()
     attached.value = false
     runtimeId = undefined
+    runtimeSession.value = undefined
     controls.value = []
     setSessionActivity(id, null)
   }
@@ -474,5 +479,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

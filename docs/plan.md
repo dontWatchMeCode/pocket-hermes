@@ -103,6 +103,15 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   already-attached image detaches it first, and the chip stays if that fails. A turn may carry
   files and no text (the transcript lists their names), and in `?mock=1` the chips are shown
   with no upload or attach traffic.
+- Composer commands: `/` opens a debounced `complete.slash` palette (commands, aliases and
+  project skills; the gateway ranks them), and `@` opens `complete.path` for `@file:`/`@folder:`/
+  `@url:`/`@image:`/`@tool:`/`@git:` refs plus `@diff`/`@staged`. ↑/↓ moves, Enter/Tab accepts,
+  Esc closes; accepted rows replace the typed token (arg completions use `replace_from`).
+  `/new`, `/clear`, `/reset` and `/stop` run locally; everything else goes through
+  `command.dispatch`, falling back to `slash.exec` when the gateway says it is not a quick/
+  plugin/skill command. `exec`/`plugin` output appears in a dismissible panel, `send`/`skill`
+  becomes a prompt, `prefill` fills the composer and aliases re-dispatch. Read-only refuses the
+  executing RPCs, and mock mode opens no palette at all.
 - Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
   small prop filter that drops `as`, `style`, `srcset` and `poster`.
@@ -217,14 +226,16 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs 42 Node built-in tests in six files: history mapping/pagination
+- `pnpm test` runs 50 Node built-in tests in eight files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
   (`tests/regressions.test.ts`), clarify progress plus the shared session-id/pin grammar
   (`tests/clarify.test.ts`), the markdown sanitizer run against the real parser
-  (`tests/markdown.test.ts`), and attachment limits (including decoded-byte and name checks),
-  prompt refs and the proxy attachment schema (`tests/attachments.test.ts`).
+  (`tests/markdown.test.ts`), attachment limits (including decoded-byte and name checks),
+  prompt refs and the proxy attachment schema (`tests/attachments.test.ts`), and composer
+  `/`/`@` trigger parsing plus the command RPC schemas/read-only list
+  (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
