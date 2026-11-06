@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { HistoryPage } from '~~/shared/chat'
+import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
@@ -12,6 +13,19 @@ const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const input = ref('')
+const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
+
+async function dropAttachment(id: string) {
+  const item = attachments.value.find(entry => entry.id === id)
+  if (!item || mock.value) {
+    removeAttachment(id)
+    return
+  }
+  // A staged image stays queued on the gateway; keep the chip if detaching failed so the
+  // user can retry instead of silently letting it ride the next prompt.
+  if (!(await detachAttachment(item))) return
+  removeAttachment(id)
+}
 const viewport = ref<HTMLElement>()
 const transcript = ref<HTMLElement>()
 const followBottom = ref(true)
@@ -22,7 +36,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, answering, attachedOnce, sendMessage, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
@@ -309,8 +323,9 @@ const title = computed(() => sessions.value?.find(session => session.id === id)?
 
 function submit() {
   const text = input.value.trim()
-  if (!text) return
+  if (!text && !attachments.value.length) return
   if (readonly.value && !mock.value) return
+  if (!mock.value && !attached.value) return
   followBottom.value = true
   input.value = ''
   if (mock.value) {
@@ -318,16 +333,17 @@ function submit() {
       ...mockState.value,
       messages: [
         ...mockState.value.messages,
-        { id: `mock-user-${Date.now()}`, role: 'user', parts: [{ type: 'text', text }] },
+        { id: `mock-user-${Date.now()}`, role: 'user', parts: [{ type: 'text', text: text || attachmentLabel(attachments.value) }] },
         { id: `mock-reply-${Date.now()}`, role: 'assistant', parts: [{ type: 'text', text: 'Mock reply — nothing was sent to the gateway.', state: 'done' }] }
       ]
     }
+    clearAttachments()
     return
   }
-  if (!attached.value) return
-  void sendMessage({ text }).then((sent) => {
-    // Never lose typed text to a refusal (still attaching, busy, unconfirmed).
-    if (!sent) input.value = text
+  void sendMessage({ text, attachments: attachments.value }).then((sent) => {
+    // Never lose typed text or the picked files to a refusal.
+    if (sent) clearAttachments()
+    else input.value = text
   })
 }
 
@@ -507,9 +523,17 @@ watch(hasContent, (value) => {
       <p v-if="!mock && error && !stale && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }}
       </p>
-      <p v-if="!mock && uncertainPrompt" class="pb-2 text-sm text-amber-400" role="status">
+      <p v-if="attachmentError" class="pb-2 text-sm text-(--ui-error)" role="alert">
+        {{ attachmentError }}
+      </p>
+      <p v-if="!mock && (uncertain || uncertainPrompt)" class="pb-2 text-sm text-amber-400" role="status">
         A previous submission could not be confirmed. Check history before sending it again.
-        <button type="button" class="underline" @click="input = uncertainPrompt">
+        <button
+          v-if="uncertainPrompt"
+          type="button"
+          class="underline"
+          @click="input = uncertainPrompt"
+        >
           Copy to draft
         </button>
       </p>
@@ -554,8 +578,13 @@ watch(hasContent, (value) => {
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
       :disabled="(readonly && !mock) || (mock ? mockDisconnected : (!attached || historyPending))"
+      :sending="!mock && sending"
+      :attachments="attachments"
+      :can-attach="!readonly || mock"
       @submit="submit"
       @stop="mock ? toggleWorking() : stop()"
+      @add-files="addAttachments"
+      @remove-attachment="dropAttachment"
     />
   </div>
 </template>

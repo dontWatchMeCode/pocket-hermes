@@ -33,7 +33,7 @@ session decision below says keep it.
 
 ## v1 scope
 
-1. Send a message, stream the answer, stop the turn on the gateway.
+1. Send a message with up to four attachments, stream the answer, stop the turn on the gateway.
 2. Session list from Hermes (`GET /api/sessions`), open/resume any stored session, new session.
 3. Markdown + code highlighting, copy button, scroll-to-bottom affordance, tool rows.
 4. Answer approval and clarify prompts inline.
@@ -41,8 +41,8 @@ session decision below says keep it.
 
 ## Non-goals v1
 
-Voice, push notifications, background runs, file uploads (unsupported by the API), multi-user,
-profile switching, artifacts/files browser.
+Voice, push notifications, background runs, multi-user, profile switching, artifacts/files
+browser.
 
 ## Phases
 
@@ -89,6 +89,20 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   turn. The flask button beside the model name toggles it; opening it suspends the shared socket
   (no dialing, heartbeat or reconnect), skips the sessions fetch and the activity poll, and
   closing it — by the button, the back button or a fresh URL — re-arms all three.
+- Attachments: the paperclip, a paste or a drop queues up to four files (16 MiB each) as chips
+  with an image thumbnail, size and a remove button. Bytes stay in the browser until send; Nitro
+  then stages the file under the dashboard's managed root (`/api/files/upload-stream`, cookie
+  session — the dashboard surface disables the browser upload route), and the gateway's
+  `file.attach` / `image.attach` turns that path into the reference prepended to the prompt. The
+  client never names a path: the proxy accepts only a path under this box's staging directory
+  (`…/uploads/pwa-<uuid>-…`), and the upload route checks the decoded byte size (16 MiB) rather
+  than the character count. Read-only refuses the upload and both attach methods. Staged files
+  stay under the gateway's `uploads/` because a path attach references them in place; a definite
+  attach failure discards its copy, and staging files older than a week (or beyond 300) are
+  swept — so a transcript older than that may reference a removed staging file. Removing an
+  already-attached image detaches it first, and the chip stays if that fails. A turn may carry
+  files and no text (the transcript lists their names), and in `?mock=1` the chips are shown
+  with no upload or attach traffic.
 - Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
   small prop filter that drops `as`, `style`, `srcset` and `poster`.
@@ -100,7 +114,8 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   a corrupt file is renamed to `.corrupt` rather than overwritten.
 - `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
   `session.create`, `session.interrupt`, `clarify.lock`, every approval/answer frame and pin
-  writes; the composer/Stop/answer controls are disabled, and the sidebar shows a read-only badge.
+  writes; the composer/Stop/answer controls and the paperclip are disabled, and the sidebar shows
+  a read-only badge.
   Reads, live events and mock mode still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
   composer with the real error — close code and reason included — and a Reconnect button; the
@@ -114,14 +129,17 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   resume is accepted and then pruned to the attached session (`shared/clarify.ts`).
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
-  an unconfirmed submit is surfaced as uncertain and never retried automatically. The backoff
+  an unconfirmed submit is surfaced as uncertain — an attachments-only turn shows the banner
+  too, with no draft to copy — and never retried automatically. The backoff
   ladder resets only after a socket stayed open long enough (`isStableOpen`, 5 s), so an
   accept-then-close proxy cannot turn into a redial storm, and a dial that reports both `error`
   and `closed` counts as one step.
 - `attached` (this session resumed) gates sending, the composer and the pending-prompt handoff.
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
   one more run, so a chat cannot wedge on a stale attach. A refused send puts the text back in
-  the composer; the pending prompt is `{ id, text }` and is consumed only by its own chat.
+  the composer with the picked files; a definitive JSON-RPC refusal drops the optimistic row
+  instead of claiming the turn is unconfirmed. The pending prompt is `{ id, text }` and is
+  consumed only by its own chat.
 - Frames that arrive while the history snapshot is rebuilt are buffered and applied in order
   afterwards; the buffer is reset at snapshot time. The reducer tracks
   `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a part's head and a real gap is
@@ -167,14 +185,17 @@ not reaching the request no longer apply.
   is what closes DNS rebinding. It is not access control: the app has no login, so bind to
   loopback and put `tailscale serve` in front.
 - `server/middleware/guard.ts` applies it to every request: a declared body over 64 KB is
-  refused up front, and mutating requests must come from a page this server served (same
-  `Origin` rule as the WebSocket upgrade). `/api/log` adds 60 requests per IP per minute, and
-  every route that parses JSON reads a capped stream (`readJsonLimited`), so a chunked body
-  cannot grow memory past its own limit.
+  refused up front (`/api/upload` allows the base64 envelope of one 16 MiB file), and mutating
+  requests must come from a page this server served (same `Origin` rule as the WebSocket
+  upgrade). `/api/log` adds 60 requests per IP per minute, `/api/upload` 30 with two uploads in
+  flight at a time, and every route that parses JSON reads a capped stream (`readJsonLimited`),
+  so a chunked body cannot grow memory past its own limit.
 - `/api/gateway` answers an invalid or rate-limited client frame with a JSON-RPC `-32001`
-  instead of closing the socket, so one bad request does not cost the event stream. Upstream
-  frames over 2 MB (by bytes) are dropped, but a dropped response still sends an error that
-  settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
+  instead of closing the socket, so one bad request does not cost the event stream.
+  `file.attach` / `image.attach` have their own 60/min per-IP bucket and must name a path under
+  this box's staging root — the four-file limit is the composer's, not a per-session server
+  counter. Upstream frames over 2 MB (by bytes) are dropped, but a dropped response still sends
+  an error that settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
   server-request ownership set is capped at 512 entries.
 
 ### History pagination
@@ -196,13 +217,14 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs 32 Node built-in tests in five files: history mapping/pagination
+- `pnpm test` runs 42 Node built-in tests in six files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
   (`tests/regressions.test.ts`), clarify progress plus the shared session-id/pin grammar
-  (`tests/clarify.test.ts`), and the markdown sanitizer run against the real parser
-  (`tests/markdown.test.ts`).
+  (`tests/clarify.test.ts`), the markdown sanitizer run against the real parser
+  (`tests/markdown.test.ts`), and attachment limits (including decoded-byte and name checks),
+  prompt refs and the proxy attachment schema (`tests/attachments.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding

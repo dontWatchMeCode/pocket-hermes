@@ -1,5 +1,7 @@
-import type { SessionResumeResult } from '~~/third_party/hermes/gateway-contract.generated'
+import type { SessionResumeResult, AttachedImageResult, FileAttachResult, ImageDetachResult } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
+import type { ComposerAttachment } from './useChatAttachments'
+import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
 import { applyGatewayEvent, transcriptState } from '~~/shared/gateway-transcript'
 import type { ChatMessage, HistoryPage } from '~~/shared/chat'
@@ -7,6 +9,9 @@ import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory } from './useHistoryCache'
 import { setSessionActivity } from './useActiveSessions'
+
+/** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
+class AttachmentRefusedError extends Error {}
 
 export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = true) {
   const seed = cachedHistory(id)
@@ -30,6 +35,11 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   const uncertainPrompt = ref('')
   // One lock at a time: a double tap must not race two answers for the same card.
   const answering = ref(false)
+  // An attachment-only turn has no text to show, but its outcome still matters.
+  const uncertain = ref(false)
+  // Staging attachments happens before `prompt.submit`; this keeps the composer honest and
+  // prevents a second send while a large file is still crossing the socket.
+  const sending = ref(false)
   const page = shallowRef<HistoryPage | undefined>(seed)
   let runtimeId: string | undefined
   let disposed = false
@@ -41,6 +51,20 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let buffered: Parameters<typeof applyGatewayEvent>[1][] = []
   let unsubscribe = () => {}
   const pendingKey = `hermes-pending-${id}`
+
+  /** The unconfirmed-turn record: text for the banner, plus whether files were staged. */
+  function pendingRecord(raw: string | null): { text: string, attached: boolean } {
+    if (!raw) return { text: '', attached: false }
+    try {
+      const value = JSON.parse(raw) as { text?: unknown, attached?: unknown }
+      if (value && typeof value === 'object' && typeof value.text === 'string') {
+        return { text: value.text, attached: value.attached === true }
+      }
+    } catch {
+      // Older records were the plain prompt text.
+    }
+    return { text: raw, attached: false }
+  }
 
   async function loadHistory() {
     try {
@@ -114,7 +138,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       error.value = undefined
       flushBuffer()
       // A turn that is not running cannot have an unconfirmed outcome left over.
-      uncertainPrompt.value = snapshot.running ? (sessionStorage.getItem(pendingKey) ?? '') : ''
+      const recovery = pendingRecord(snapshot.running ? sessionStorage.getItem(pendingKey) : null)
+      uncertainPrompt.value = recovery.text
+      // A file-only turn has no text to show, but it still may be running.
+      uncertain.value = Boolean(snapshot.running) && !recovery.text && recovery.attached
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
       if (stale()) return
@@ -201,6 +228,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     state.value = applyGatewayEvent(state.value, event)
     if (state.value.error) error.value = new Error(state.value.error)
     if (event.type === 'message.complete') {
+      uncertain.value = false
       controls.value = []
       sessionStorage.removeItem(pendingKey)
       uncertainPrompt.value = ''
@@ -213,7 +241,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function start() {
     if (started) return
     started = true
-    uncertainPrompt.value = sessionStorage.getItem(pendingKey) ?? ''
+    const recovery = pendingRecord(sessionStorage.getItem(pendingKey))
+    uncertainPrompt.value = recovery.text
+    uncertain.value = !recovery.text && recovery.attached
     unsubscribe = subscribeGateway({ onState, onRequest, onEvent })
     // A cached transcript paints before the socket is ready; attach follows immediately.
     void attach()
@@ -230,24 +260,139 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   }
 
-  async function sendMessage({ text }: { text: string }) {
-    if (!attached.value || !runtimeId || ['submitted', 'streaming'].includes(status.value)) return false
-    const localId = randomId()
-    sessionStorage.setItem(pendingKey, text)
-    uncertainPrompt.value = ''
-    error.value = undefined
-    state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
-    messages.value = [...messages.value, { id: `local-${localId}`, role: 'user', parts: [{ type: 'text', text }] }]
+  function readDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result ?? ''))
+      reader.onerror = () => reject(new Error(`Could not read ${file.name}`))
+      reader.readAsDataURL(file)
+    })
+  }
+
+  /**
+   * Stage one file into the live session: Nitro uploads the bytes, then `file.attach` /
+   * `image.attach` bind the staged path to the runtime session. The returned reference goes
+   * into the prompt text.
+   */
+  async function attachFile(item: ComposerAttachment, sessionId: string): Promise<{ ref: string, path?: string }> {
+    if (item.refText && item.stagedFor === sessionId) return { ref: item.refText, path: item.gatewayPath }
+    const dataUrl = await readDataUrl(item.file)
+    if (dataUrl.length > MAX_ATTACHMENT_DATA_URL) throw new Error(`${item.name} is too large to attach.`)
+    // Bytes reach the box through Nitro (the dashboard's browser-upload surface may be
+    // disabled); only the resulting path rides the socket.
+    const staged = await $fetch<{ path: string }>('/api/upload', {
+      method: 'POST',
+      body: { name: item.name, data_url: dataUrl }
+    })
     try {
+      const request = attachmentRequest(item.kind, sessionId, item.name, staged.path)
+      if (request.method === 'image.attach') {
+        const result = await gatewayRequest<AttachedImageResult>(request.method, request.params, 120_000)
+        if (!result.attached) throw new AttachmentRefusedError(result.message || `Could not attach ${item.name}`)
+        return { ref: [result.text, result.remainder].filter(Boolean).join('\n'), path: result.path ?? undefined }
+      }
+      const result = await gatewayRequest<FileAttachResult>(request.method, request.params, 120_000)
+      if (!result.attached) throw new AttachmentRefusedError(`Could not attach ${item.name}`)
+      // Attached but without a reference is malformed, not refused: keep the copy.
+      if (!result.ref_text) throw new Error(`${item.name} attached without a reference`)
+      // A path attach references the staged file in place (the gateway only copies bytes
+      // sent inline), so it must stay until the turn has read it.
+      return { ref: result.ref_text }
+    } catch (cause) {
+      // Only a definite refusal is safe to delete: a timeout may still be queued upstream.
+      if (cause instanceof AttachmentRefusedError) {
+        void $fetch('/api/upload', { method: 'DELETE', body: { path: staged.path } }).catch(() => undefined)
+      }
+      throw cause
+    }
+  }
+
+  /** Undo a staged image when its chip is removed; false means the chip must stay. */
+  async function detachAttachment(item: ComposerAttachment): Promise<boolean> {
+    const session = item.stagedFor
+    if (!item.gatewayPath || !session) return true
+    if (!attached.value || runtimeId !== session) {
+      error.value = new Error('Reconnect before removing an image that was already attached.')
+      return false
+    }
+    try {
+      const result = await gatewayRequest<ImageDetachResult>('image.detach', { session_id: session, path: item.gatewayPath }, 20_000)
+      if (!result.detached) {
+        error.value = new Error(`Could not detach ${item.name}; it may already have been sent.`)
+        return false
+      }
+    } catch (cause) {
+      error.value = new Error(cause instanceof Error ? cause.message : 'Could not detach the image')
+      return false
+    }
+    item.refText = undefined
+    item.stagedFor = undefined
+    item.gatewayPath = undefined
+    return true
+  }
+
+  async function sendMessage({ text, attachments = [] }: { text: string, attachments?: ComposerAttachment[] }) {
+    if (!attached.value || !runtimeId || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
+    const visible = text.trim()
+    if (!visible && !attachments.length) return false
+    // Pin the send to the runtime it started on: a drop mid-staging must not stage into one
+    // session and submit into another.
+    const targetSession = runtimeId
+    const generation = attachGeneration
+    const ensureLive = () => {
+      if (disposed || !started || attachGeneration !== generation
+        || !attached.value || runtimeId !== targetSession) {
+        throw new Error('Connection dropped while attaching. Check the transcript before retrying.')
+      }
+    }
+    sending.value = true
+    let localId = ''
+    try {
+      const refs: string[] = []
+      for (const item of attachments) {
+        const staged = await attachFile(item, targetSession)
+        item.refText = staged.ref
+        item.stagedFor = targetSession
+        item.gatewayPath = staged.path
+        refs.push(staged.ref)
+        ensureLive()
+      }
+      const prompt = promptWithAttachments(visible, refs)
+      if (!prompt) throw new Error(`${attachments[0]?.name ?? 'That file'} produced no reference to send.`)
+      ensureLive()
+      localId = randomId()
+      sessionStorage.setItem(pendingKey, JSON.stringify({ text: visible, attached: attachments.length > 0 }))
+      uncertainPrompt.value = ''
+      error.value = undefined
+      state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
+      uncertain.value = false
+      messages.value = [...messages.value, {
+        id: `local-${localId}`,
+        role: 'user',
+        parts: [{ type: 'text', text: visible || attachmentLabel(attachments) }]
+      }]
       // A live-but-silent socket must surface as "unconfirmed", not wedge the composer, so
       // this waits for the ACK with a bound. It is never retried automatically.
-      await gatewayRequest('prompt.submit', { session_id: runtimeId, text }, 20_000)
+      await gatewayRequest('prompt.submit', { session_id: runtimeId, text: prompt }, 20_000)
       return true
     } catch (cause) {
-      uncertainPrompt.value = text
-      error.value = new Error(cause instanceof Error ? cause.message : 'Submission could not be confirmed')
-      state.value = { ...state.value, status: 'error' }
+      error.value = new Error(cause instanceof Error ? cause.message : 'The message could not be sent')
+      // A JSON-RPC error answer is definitive: the gateway rejected the turn, so there is no
+      // "unconfirmed" outcome to warn about.
+      const definitive = typeof (cause as { code?: unknown }).code === 'number'
+      if (definitive) {
+        sessionStorage.removeItem(pendingKey)
+        if (localId) messages.value = messages.value.filter(message => message.id !== `local-${localId}`)
+        // Another client may be streaming this session; only clear our own submitted state.
+        if (status.value === 'submitted') state.value = { ...state.value, status: 'ready', activeId: null }
+      } else if (status.value === 'submitted') {
+        uncertain.value = true
+        uncertainPrompt.value = visible
+        state.value = { ...state.value, status: 'ready', activeId: null }
+      }
       return false
+    } finally {
+      sending.value = false
     }
   }
 
@@ -329,5 +474,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, answering, attachedOnce, sendMessage, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, stop: interrupt, approve, answer, retry }
 }

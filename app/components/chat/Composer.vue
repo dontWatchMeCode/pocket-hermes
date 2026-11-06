@@ -1,10 +1,28 @@
 <script setup lang="ts">
+import type { ComposerAttachment } from '~/composables/useChatAttachments'
+import { formatBytes, MAX_ATTACHMENTS } from '~~/shared/attachments'
+
 const modelValue = defineModel<string>({ default: '' })
-const props = defineProps<{ status: 'ready' | 'submitted' | 'streaming' | 'error', placeholder?: string, disabled?: boolean }>()
-const emit = defineEmits<{ submit: [], stop: [] }>()
+const props = defineProps<{
+  status: 'ready' | 'submitted' | 'streaming' | 'error'
+  placeholder?: string
+  disabled?: boolean
+  /** Sending (including staging attachments) disables the controls without looking stopped. */
+  sending?: boolean
+  attachments?: ComposerAttachment[]
+  canAttach?: boolean
+}>()
+const emit = defineEmits<{ submit: [], stop: [], addFiles: [files: File[]], removeAttachment: [id: string] }>()
 
 const textarea = ref<HTMLTextAreaElement | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const dragging = ref(false)
+let dragDepth = 0
 const busy = computed(() => ['submitted', 'streaming'].includes(props.status))
+const chips = computed(() => props.attachments ?? [])
+const locked = computed(() => !!props.disabled || !!props.sending)
+const canAddFiles = computed(() => !!props.canAttach && !locked.value)
+const canSend = computed(() => !locked.value && !busy.value && (!!modelValue.value.trim() || chips.value.length > 0))
 
 function resize() {
   const el = textarea.value
@@ -23,13 +41,69 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 function send() {
-  if (!modelValue.value.trim() || busy.value || props.disabled) return
+  if (!canSend.value) return
   emit('submit')
+}
+
+function onPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length) emit('addFiles', files)
+}
+
+function onPaste(event: ClipboardEvent) {
+  if (!canAddFiles.value) return
+  const files = Array.from(event.clipboardData?.files ?? [])
+  if (!files.length) return
+  // A clipboard that also carries words keeps the words: only a file-only clip is consumed.
+  if (!event.clipboardData?.getData('text/plain')) event.preventDefault()
+  emit('addFiles', files)
+}
+
+function onDragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  // Consume the drop even when attachments are off: the default action would navigate the
+  // PWA to the file and lose the conversation.
+  event.preventDefault()
+  if (canAddFiles.value) dragging.value = true
+}
+
+function onDragEnter(event: DragEvent) {
+  if (!canAddFiles.value || !event.dataTransfer?.types.includes('Files')) return
+  dragDepth++
+  dragging.value = true
+}
+
+function onDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (!dragDepth) dragging.value = false
+}
+
+function onDrop(event: DragEvent) {
+  dragDepth = 0
+  dragging.value = false
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  if (!canAddFiles.value) return
+  const files = Array.from(event.dataTransfer.files)
+  if (files.length) emit('addFiles', files)
+}
+
+function keepFileDrop(event: DragEvent) {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
 }
 
 onMounted(() => {
   textarea.value?.focus()
   resize()
+  // A drop on the transcript must not navigate the PWA to the file.
+  window.addEventListener('dragover', keepFileDrop)
+  window.addEventListener('drop', keepFileDrop)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('dragover', keepFileDrop)
+  window.removeEventListener('drop', keepFileDrop)
 })
 </script>
 
@@ -37,43 +111,105 @@ onMounted(() => {
   <form
     class="sticky bottom-0 mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
     @submit.prevent="send"
+    @dragover="onDragOver"
+    @dragenter="onDragEnter"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
   >
     <div
-      class="flex items-end gap-2 rounded-3xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 shadow-sm focus-within:border-(--ui-border-accented)"
+      class="flex flex-col gap-1.5 rounded-3xl border bg-(--ui-bg-elevated) px-3 py-2 shadow-sm transition-colors focus-within:border-(--ui-border-accented)"
+      :class="dragging ? 'border-(--ui-primary)' : 'border-(--ui-border)'"
     >
-      <textarea
-        ref="textarea"
-        v-model="modelValue"
-        rows="1"
-        :disabled="disabled"
-        :placeholder="placeholder ?? 'Message Hermes…'"
-        class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
-        data-testid="composer-input"
-        @keydown="onKeydown"
-        @input="resize"
-      />
+      <!-- Chips stay above the text so the input never jumps when a file is added. -->
+      <div v-if="chips.length" class="flex flex-wrap gap-1.5 pt-0.5" data-testid="composer-attachments">
+        <div
+          v-for="item in chips"
+          :key="item.id"
+          class="flex max-w-full items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg) py-1 pl-1 pr-2"
+        >
+          <img
+            v-if="item.kind === 'image' && item.previewUrl"
+            :src="item.previewUrl"
+            :alt="item.name"
+            class="size-8 rounded-lg object-cover"
+          >
+          <UIcon v-else name="i-lucide-file-text" class="mx-1 size-4 shrink-0 text-neutral-400" />
+          <div class="min-w-0">
+            <p class="max-w-[10rem] truncate text-xs text-neutral-200" :title="item.name">
+              {{ item.name }}
+            </p>
+            <p class="text-[10px] text-neutral-500">
+              {{ formatBytes(item.size) }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="grid size-5 shrink-0 place-items-center rounded-md text-neutral-500 hover:bg-white/10 hover:text-white"
+            :aria-label="`Remove ${item.name}`"
+            :disabled="locked"
+            @click="emit('removeAttachment', item.id)"
+          >
+            <UIcon name="i-lucide-x" class="size-3" />
+          </button>
+        </div>
+      </div>
 
-      <UButton
-        v-if="busy"
-        icon="i-lucide-square"
-        color="neutral"
-        variant="solid"
-        size="sm"
-        :disabled="disabled"
-        aria-label="Stop"
-        class="mb-0.5 rounded-full"
-        @click="emit('stop')"
-      />
-      <UButton
-        v-else
-        type="submit"
-        icon="i-lucide-arrow-up"
-        color="primary"
-        size="sm"
-        aria-label="Send"
-        class="mb-0.5 rounded-full disabled:opacity-40"
-        :disabled="disabled || !modelValue.trim()"
-      />
+      <div class="flex items-end gap-2">
+        <input
+          ref="fileInput"
+          type="file"
+          multiple
+          class="hidden"
+          data-testid="composer-file-input"
+          @change="onPicked"
+        >
+        <UButton
+          v-if="canAttach"
+          icon="i-lucide-paperclip"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          :disabled="locked || chips.length >= MAX_ATTACHMENTS"
+          aria-label="Attach files"
+          class="mb-0.5 rounded-full"
+          @click="fileInput?.click()"
+        />
+        <textarea
+          ref="textarea"
+          v-model="modelValue"
+          rows="1"
+          :disabled="locked"
+          :placeholder="placeholder ?? 'Message Hermes…'"
+          class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
+          data-testid="composer-input"
+          @keydown="onKeydown"
+          @input="resize"
+          @paste="onPaste"
+        />
+
+        <UButton
+          v-if="busy"
+          icon="i-lucide-square"
+          color="neutral"
+          variant="solid"
+          size="sm"
+          :disabled="locked"
+          aria-label="Stop"
+          class="mb-0.5 rounded-full"
+          @click="emit('stop')"
+        />
+        <UButton
+          v-else
+          type="submit"
+          :icon="sending ? 'i-lucide-loader-circle' : 'i-lucide-arrow-up'"
+          color="primary"
+          size="sm"
+          aria-label="Send"
+          class="mb-0.5 rounded-full disabled:opacity-40"
+          :class="sending && 'animate-spin'"
+          :disabled="!canSend"
+        />
+      </div>
     </div>
   </form>
 </template>
