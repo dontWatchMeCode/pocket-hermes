@@ -40,6 +40,7 @@ function kindOf(part: ChatMessage['parts'][number]) {
         <ChatComark
           v-if="message.role === 'assistant'"
           :value="part.text"
+          class="[&_img]:max-h-[70vh] [&_img]:max-w-full [&_img]:rounded-lg [&_img]:object-contain"
           :streaming="isPartStreaming(part)"
         />
         <p v-else class="whitespace-pre-wrap text-[15px] leading-6">

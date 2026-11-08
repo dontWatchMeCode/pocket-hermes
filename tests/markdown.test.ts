@@ -3,9 +3,10 @@ import { test } from 'node:test'
 import { parseMarkdown } from '@comark/nuxt/parse'
 import security from '@comark/nuxt/plugins/security'
 import { markdownPropFilter, markdownSecurityOptions } from '../shared/markdown-security.ts'
+import { mediaImagePlugin } from '../shared/media.ts'
 
 async function parse(markdown: string) {
-  const tree = await parseMarkdown(markdown, { plugins: [security(markdownSecurityOptions), markdownPropFilter] })
+  const tree = await parseMarkdown(markdown, { plugins: [security(markdownSecurityOptions), markdownPropFilter, mediaImagePlugin] })
   return JSON.stringify(tree.nodes)
 }
 
@@ -43,4 +44,10 @@ test('ordinary markdown still renders', async () => {
   assert.match(output, /"h1"/)
   assert.match(output, /"strong"/)
   assert.match(output, /"code"/)
+})
+
+test('MEDIA image previews survive the real Markdown security pipeline', async () => {
+  const output = await parse('MEDIA:/opt/data/cache/scratch/images/test-image.jpg')
+  assert.match(output, /"img"/)
+  assert.match(output, /"src":"\/api\/media\?path=%2Fopt%2Fdata%2Fcache%2Fscratch%2Fimages%2Ftest-image\.jpg"/)
 })

@@ -19,6 +19,7 @@ import xml from '@shikijs/langs/xml'
 import toml from '@shikijs/langs/toml'
 import graphql from '@shikijs/langs/graphql'
 import { markdownPropFilter, markdownSecurityOptions } from '~~/shared/markdown-security'
+import { mediaImagePlugin } from '~~/shared/media'
 
 export default defineMarkdownComponent({
   name: 'ChatComark',
@@ -27,6 +28,7 @@ export default defineMarkdownComponent({
     // filtered: no active tags, no event handlers, no javascript: or data: URLs.
     security(markdownSecurityOptions),
     markdownPropFilter,
+    mediaImagePlugin,
     shiki({
       languages: [html, css, python, sql, go, rust, java, c, cpp, ruby, php, swift, kotlin, diff, dockerfile, xml, toml, graphql]
     })
