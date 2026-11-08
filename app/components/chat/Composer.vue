@@ -74,7 +74,7 @@ function onKeyup(event: KeyboardEvent) {
   // Enter/Tab/Escape never move the caret, so they must never refresh a closed palette.
   if (['Enter', 'Tab', 'Escape'].includes(event.key)) return
   // Arrow keys only refresh while no palette is open (then they move the selection instead).
-  if (props.suggestionsOpen && ['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  if (props.suggestionsOpen && !props.suggestionsLoading && ['ArrowDown', 'ArrowUp'].includes(event.key)) return
   emitCaret()
 }
 
@@ -85,12 +85,12 @@ function onKeydown(event: KeyboardEvent) {
       emit('suggestClose')
       return
     }
-    if (props.suggestionsOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    if (props.suggestionsOpen && !props.suggestionsLoading && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       emit('suggestMove', event.key === 'ArrowDown' ? 1 : -1)
       return
     }
-    if (props.suggestionsOpen && ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab')) {
+    if (props.suggestionsOpen && !props.suggestionsLoading && ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab')) {
       event.preventDefault()
       emit('suggestAccept')
       return
@@ -207,6 +207,7 @@ onBeforeUnmount(() => {
           :key="row.id"
           type="button"
           role="option"
+          :disabled="suggestionsLoading"
           :aria-selected="position === suggestionIndex"
           tabindex="-1"
           :data-active="position === suggestionIndex"

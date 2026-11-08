@@ -1,7 +1,7 @@
 import type { CompletionItem } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ComposerTrigger } from '~~/shared/composer-triggers'
 import { cleanCompletionLabel, composerTrigger, insertCompletion, replaceRange } from '~~/shared/composer-triggers'
-import { onScopeDispose, watch } from 'vue'
+import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { gatewayRequest } from './useGatewayConnection'
 
 export interface SuggestionRow {
@@ -28,7 +28,6 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let sequence = 0
-  let queued: { caret: number, text: string } | null = null
 
   function close() {
     // Bump the token: an RPC already in flight must not reopen what the user closed.
@@ -39,7 +38,6 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     index.value = 0
     trigger.value = null
     loading.value = false
-    queued = null
   }
 
   function refresh(text: string, caret: number) {
@@ -57,22 +55,21 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     if (trigger.value?.kind === next.kind && trigger.value.query === next.query
       && trigger.value.start === next.start && trigger.value.end === next.end
       && (open.value || loading.value)) return
+    // Keep this token's last results mounted until the replacement arrives.
+    // They are display-only while loading; accepting them would splice a stale query.
+    if (trigger.value?.kind !== next.kind || trigger.value.start !== next.start) {
+      rows.value = []
+      index.value = 0
+      open.value = false
+    }
     trigger.value = next
-    rows.value = []
-    index.value = 0
-    open.value = false
-    const wasLoading = loading.value
     loading.value = true
     clearTimeout(timer)
-    // Only a change that arrived while a request was in flight needs a follow-up;
-    // queueing every refresh made an empty/erroring result re-arm itself forever.
-    if (wasLoading) queued = { text, caret }
     const token = ++sequence
-    const latest = { text, caret }
-    timer = setTimeout(() => void load(next, latest.text, token), 120)
+    timer = setTimeout(() => void load(next, token), 120)
   }
 
-  async function load(next: ComposerTrigger, text: string, token: number) {
+  async function load(next: ComposerTrigger, token: number) {
     loading.value = true
     try {
       const session = sessionId()
@@ -86,6 +83,7 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
             ...(session ? { session_id: session } : {})
           })
       if (token !== sequence) return
+      const selected = rows.value[index.value]?.insert
       const replaceFrom = 'replace_from' in result && typeof result.replace_from === 'number' ? result.replace_from : 1
       rows.value = (result.items ?? []).slice(0, 20).map((item, position) => ({
         id: `${item.text}|${position}`,
@@ -94,7 +92,7 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
         insert: item.text,
         replaceFrom
       }))
-      index.value = 0
+      index.value = Math.max(0, rows.value.findIndex(row => row.insert === selected))
       open.value = rows.value.length > 0
     } catch {
       if (token !== sequence) return
@@ -103,19 +101,17 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
     } finally {
       if (token === sequence) {
         loading.value = false
-        const next = queued
-        queued = null
-        if (next) refresh(next.text, next.caret)
       }
     }
   }
 
   function move(delta: number) {
-    if (!rows.value.length) return
+    if (loading.value || !rows.value.length) return
     index.value = (index.value + delta + rows.value.length) % rows.value.length
   }
 
   function accept(text: string, position = index.value): { caret: number, text: string } | null {
+    if (loading.value) return null
     const row = rows.value[position]
     const current = trigger.value
     if (!row || !current) return null
