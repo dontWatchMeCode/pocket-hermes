@@ -59,7 +59,7 @@ watch(() => mock.value, (on) => {
         :groups="groups"
         :active-id="activeId"
         :live="statuses"
-        :error="sessionsError ? 'Sessions unavailable — gateway not reachable.' : ''"
+        :error="sessionsError ? 'Sessions unavailable.' : ''"
         @new-chat="newChat"
         @select="select"
       />
@@ -71,7 +71,7 @@ watch(() => mock.value, (on) => {
           :groups="groups"
           :active-id="activeId"
           :live="statuses"
-          :error="sessionsError ? 'Sessions unavailable — gateway not reachable.' : ''"
+          :error="sessionsError ? 'Sessions unavailable.' : ''"
           @new-chat="newChat"
           @select="select"
         />

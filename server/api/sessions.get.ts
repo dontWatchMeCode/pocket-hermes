@@ -1,12 +1,14 @@
-// Sidebar list. The gateway returns `last_active`; `last_activity_at` never exists.
-export default defineEventHandler(async () => {
-  const res = await hermesGet<{ data?: HermesSession[] }>('/api/sessions?limit=100')
+import { sidebarSessions } from '../utils/session-list'
+import { dashboard } from '../utils/dashboard'
 
-  return (res.data ?? [])
-    .filter(s => s && s.id)
-    .map(s => ({
-      id: s.id,
-      title: s.title?.trim() || 'Untitled',
-      updatedAt: (s.last_active ?? s.started_at ?? 0) * 1000
-    }))
+export default defineEventHandler(async () => {
+  try {
+    return await sidebarSessions(async (path) => {
+      const response = await dashboard().request(path)
+      if (!response.ok) throw new Error('Session list request failed')
+      return response.json()
+    })
+  } catch {
+    throw createError({ statusCode: 502, statusMessage: 'Session list is unavailable' })
+  }
 })
