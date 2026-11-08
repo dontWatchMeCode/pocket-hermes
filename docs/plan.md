@@ -137,7 +137,7 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
   composer with the real error — close code and reason included — and a Reconnect button; the
   bar grows in height, never in width. It appears only after a first successful attach
-  (`attachedOnce`), so a cold start does not flash it, and while attached the same error is
+  (only a real socket close raises it, not a chat switch or history load), and while attached the same error is
   printed above the prompts. `?mock=1` has a "Simulate disconnect" toggle for the same state.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions). A batch

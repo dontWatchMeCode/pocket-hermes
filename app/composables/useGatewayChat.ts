@@ -28,8 +28,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   const historyPending = ref(!seed)
   /** Attached to *this* session: the socket being up is not enough to send. */
   const attached = ref(false)
-  // The bar is for a socket that dropped, not for the first paint before it connects.
-  const attachedOnce = ref(false)
+  // The bar is for a socket that dropped, not for a normal chat switch while the next
+  // session resumes and its history loads.
+  const reconnecting = ref(false)
   const model = ref('hermes-agent')
   const controls = shallowRef<ServerRequest[]>([])
   const uncertainPrompt = ref('')
@@ -117,7 +118,14 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // the previous chat this socket stayed attached to does not belong on this one.
       controls.value = controls.value.filter(control => [id, runtimeId].includes(String(control.params.session_id ?? '')))
       model.value = String(snapshot.info?.model ?? 'hermes-agent')
-      await loadHistory()
+      // Enable the composer from the cached transcript now; the REST refresh below only
+      // keeps it fresh and must not make every chat switch look like a reconnect.
+      attached.value = true
+      reconnecting.value = false
+      error.value = undefined
+      const history = loadHistory()
+      if (stale()) return
+      await history
       if (stale()) return
       const inflight = snapshot.inflight
       if (snapshot.running || inflight?.streaming) {
@@ -135,10 +143,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
           state.value = { ...state.value, sealed: true }
         }
       }
-      attached.value = true
-      attachedOnce.value = true
       hydrating = false
-      error.value = undefined
       flushBuffer()
       // A turn that is not running cannot have an unconfirmed outcome left over.
       const recovery = pendingRecord(snapshot.running ? sessionStorage.getItem(pendingKey) : null)
@@ -176,6 +181,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // Bump first: an attach that was mid-flight must not come back and claim a dead socket.
       attachGeneration++
       attached.value = false
+      reconnecting.value = true
       runtimeId = undefined
       runtimeSession.value = undefined
       // Keep the cards mounted so half-typed clarify answers survive the reconnect.
@@ -337,7 +343,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   async function sendMessage({ text, displayText, attachments = [] }: { text: string, displayText?: string, attachments?: ComposerAttachment[] }) {
-    if (!attached.value || !runtimeId || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
+    if (!attached.value || !runtimeId || hydrating || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
     const transport = text.trim()
     // Expansions (skills) go to the model; the transcript shows the invocation.
     const visible = (displayText ?? text).trim()
@@ -481,5 +487,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

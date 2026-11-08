@@ -11,6 +11,10 @@ import { useComposerCommands } from '~/composables/useComposerCommands'
 import { gatewayRequest } from '~/composables/useGatewayConnection'
 import { useReadOnly } from '~/composables/useReadOnly'
 
+definePageMeta({
+  key: route => `${route.params.id}${route.query.mock === '1' ? '-mock' : ''}`
+})
+
 const route = useRoute()
 const id = route.params.id as string
 const mock = computed(() => route.query.mock === '1')
@@ -20,20 +24,6 @@ const input = ref('')
 const composer = ref<{ setCaret: (position: number) => void } | null>(null)
 const caret = ref(0)
 const commandOutput = ref<{ name: string, text: string } | null>(null)
-const {
-  open: suggestionsOpen,
-  rows: suggestions,
-  index: suggestionIndex,
-  loading: suggestionsLoading,
-  refresh: refreshSuggestions,
-  move: moveSuggestion,
-  accept: acceptSuggestion,
-  close: closeSuggestions
-} = useComposerCommands(
-  () => runtimeSession.value,
-  () => !mock.value && attached.value
-)
-const commandRunning = ref(false)
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
 
 async function dropAttachment(id: string) {
@@ -57,8 +47,23 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, attachedOnce, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
+
+const {
+  open: suggestionsOpen,
+  rows: suggestions,
+  index: suggestionIndex,
+  loading: suggestionsLoading,
+  refresh: refreshSuggestions,
+  move: moveSuggestion,
+  accept: acceptSuggestion,
+  close: closeSuggestions
+} = useComposerCommands(
+  () => runtimeSession.value,
+  () => !mock.value && attached.value
+)
+const commandRunning = ref(false)
 
 // Mock chat: same components, no gateway and no tokens. `?mock=1` on a real session so the
 // sidebar row for it is the one that shows the working spinner.
@@ -288,7 +293,7 @@ async function revealHistory() {
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 // The transcript is on screen but the socket is not attached: fade it, float the bar.
 // In mock mode a toggle drives the same state so it can be checked without killing anything.
-const stale = computed(() => mock.value ? mockDisconnected.value : !attached.value && attachedOnce)
+const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.value)
 
 async function loadOlder() {
   if (mock.value) return
