@@ -106,10 +106,14 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - Composer commands: `/` opens a debounced `complete.slash` palette (commands, aliases and
   project skills; the gateway ranks them), and `@` opens `complete.path` for `@file:`/`@folder:`/
   `@url:`/`@image:`/`@tool:`/`@git:` refs plus `@diff`/`@staged`. ↑/↓ moves the highlighted row
-  (scrolled into view), Enter/Tab accepts, Esc closes — even while a completion request is
-  pending — and stays closed; accepted rows replace the whole token even from a caret inside
-  it, and arg completions use the server's 0-based `replace_from`. A completion response that
-  lands after a newer query or a dismissal is discarded.
+  (scrolled into view); Enter/Tab accepts a ready row, Esc closes — even while a completion
+  request is pending — and stays closed; accepted rows replace the whole token even from a caret
+  inside it, and arg completions use the server's 0-based `replace_from`. A refresh of the same
+  token keeps the previous rows mounted but disables them: Arrow, Enter and Tab neither accept
+  nor move while loading, Enter submits the normal prompt/command, Tab keeps its normal focus
+  behavior, Shift+Enter inserts a newline, and Esc still closes. When the response lands, the
+  selected insertion stays selected if it is still in the results, otherwise the first row is.
+  A completion response that lands after a newer query or a dismissal is discarded.
   `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
   else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
   is not a quick/plugin/skill command. `exec`/`plugin` output appears in a dismissible panel
@@ -170,6 +174,11 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   production only; network-first for navigations and `/api`, cache-first for `/_nuxt/` and the
   icons). No `@vite-pwa/nuxt` dependency.
 
+Review state: three rounds (four reviewers each plus a deep-think pass) are complete. The final
+MEDIA hard-break boundary checks and the `Sessions unavailable.` sidebar copy landed after the
+round cap, so that last change still awaits independent review; the feature itself is
+implemented and tested.
+
 Historical: the OpenAI chat-completions transport and its AI SDK proxy are gone. Phase-0
 findings about `/v1/responses` ignoring `X-Hermes-Session-Id` and `streamText({ headers })`
 not reaching the request no longer apply.
@@ -185,7 +194,21 @@ not reaching the request no longer apply.
   on a session row warms the page and its route chunk before the click lands.
 - **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
   pending approvals/questions.
-- **Session list**: REST `GET /api/sessions` (API-server key), broad and cheap.
+- **Session list**: REST `GET /api/sessions` through `server/utils/session-list.ts`, using the
+  existing Dashboard cookie client rather than the API-server key. Two constant queries run in
+  parallel so the database filters before `LIMIT`:
+  `limit=100&order=recent&exclude_sources=cron&min_messages=0` for chats (empty interactive
+  drafts included) and `limit=100&order=recent&source=cron&min_messages=1` for populated
+  scheduler runs. Results are merged, deduped by id (pins are backfilled onto both lists), and
+  sorted by recent activity, so up to 100 per category plus backfilled pins are returned and
+  old chats can no longer be pushed out by cron noise. An exact-zero postfilter still drops
+  `source === 'cron' && message_count === 0` rows if a payload ignores the filter; an unknown
+  count is not coerced to zero. The database `min_messages=1` excludes a literal `NULL` count
+  only if the upstream data is corrupt or incomplete (normal writes are numeric). There is no
+  offset pagination, scan or `MAXPAGES` loop left. If either query fails the route answers a
+  generic 502 instead of returning a partial list. History keeps its separate API-server-key
+  endpoint. On the live box this returned 79 rows (75 non-cron + 4 cron); three dashboard-only
+  ids still answered 200 from the history API.
 - **History**: REST `GET /api/sessions/[id]/messages`, one 100-row page at a time. Visible rows
   are mapped to user/assistant text plus `reasoning`, and `tool` rows are paired back to the
   assistant call by unresolved `tool_call_id`.
@@ -193,6 +216,29 @@ not reaching the request no longer apply.
   NousResearch/hermes-agent at revision `40618183853d47d96d65331bf86241b518837017`
   (`scripts/vendor-hermes.mjs` re-copies it). The full generated contract is kept so those files
   need no edits. It is excluded from ESLint and copied verbatim on upgrade.
+
+### Image previews
+
+- Assistant `MEDIA:<path>` lines: a Comark `post` AST plugin (`shared/media.ts`, registered with
+  `security`, the prop filter and Shiki in `app/components/chat/Comark.ts`) turns a standalone
+  local raster line into an `img` node for `/api/media?path=…`. It builds the node directly, so
+  a filename cannot become Markdown syntax or an attribute. It accepts CRLF, spaces,
+  parentheses and single/double quoted paths; an inline or bold label before or after the line
+  is a boundary only on a soft newline or a hard break (`  `, `\`, `<br>`). Only whole
+  paragraph lines are considered, so inline fragments stay text; inline, fenced and indented
+  code stay literal, and headings, blockquotes and tight list items remain literal.
+- `server/api/media.get.ts` forwards only to the Dashboard's own `/api/media` with its cookie.
+  `isImageMediaPath` accepts local absolute or `~/` paths ending in png/jpeg/gif/webp/bmp;
+  URLs, SVG, non-image extensions and remote paths are refused before any request. The
+  dashboard resolves symlinks and enforces its image/screenshots/cache roots plus a 20 MiB
+  image cap; the PWA caps the authenticated JSON body at 32 MiB, allows one active read with
+  16 queued, and answers the 18th with 429 as deliberate backpressure (a failed read releases
+  its slot). Responses are `private, no-store` with `nosniff` and same-origin CORP; credentials
+  stay server-side.
+- Live HTTP check (no browser test): a real user JPEG returned 200 (48283 bytes), an invalid
+  path 400, a path outside the allowed roots 403, and a missing file 404; with the dashboard
+  credentials absent, both `/api/sessions` and `/api/media` answered a generic 502 without
+  leaking them.
 
 ### Host and proxy limits
 
@@ -237,16 +283,25 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs 52 Node built-in tests in eight files: history mapping/pagination
+- `pnpm test` runs 74 Node built-in tests in eleven files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
   (`tests/regressions.test.ts`), clarify progress plus the shared session-id/pin grammar
-  (`tests/clarify.test.ts`), the markdown sanitizer run against the real parser
-  (`tests/markdown.test.ts`), attachment limits (including decoded-byte and name checks),
-  prompt refs and the proxy attachment schema (`tests/attachments.test.ts`), and composer
-  `/`/`@` trigger parsing plus the command RPC schemas/read-only list
-  (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`).
+  (`tests/clarify.test.ts`), the markdown sanitizer run against the real parser plus a MEDIA
+  preview through that same security pipeline (`tests/markdown.test.ts`), attachment limits
+  (including decoded-byte and name checks), prompt refs and the proxy attachment schema
+  (`tests/attachments.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
+  schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
+  sidebar DB-filter/dedupe contract (`tests/session-list.test.ts`, 4 tests), and the image
+  preview parser and proxy — marker conversion (CRLF, parentheses, spaces, quoted paths, hard
+  breaks), code/non-image refusal, data-URL validation, oversized-response cancellation and
+  bounded reads with a 429 (`tests/media.test.ts`, 10 tests). Seven tests drive the real
+  `useComposerCommands` composable over a stubbed transport: retained-but-disabled rows during
+  a same-token refresh, refusal of stale acceptance/movement, selection preservation, closing
+  during a refresh, kind changes, an empty refresh not reissuing the request, an older
+  response not replacing newer rows, and a failure clearing rows without autonomous retry
+  (`tests/composer-commands.test.ts`).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
@@ -305,8 +360,9 @@ logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
    browser only ever sees `/api/gateway`.
 
 Historical (superseded by the gateway transport): the OpenAI `streamText` abort-signal fix and
-the AI SDK `onError` mapping. Still true: the session list sorted by `last_active`, hidden
-machine rows are dropped, failures render with a retry, the sw no longer precaches `/`.
+the AI SDK `onError` mapping. Still true: the sidebar orders by recent activity, empty
+scheduler runs are dropped, a failed session list shows `Sessions unavailable.` instead of a
+partial list (history has its own retry), the sw no longer precaches `/`.
 
 ## Observed, not fixed
 
