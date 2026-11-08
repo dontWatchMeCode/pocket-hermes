@@ -5,6 +5,7 @@ import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/herm
 import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
+import { conversationMessages } from '~~/shared/chat-presentation'
 import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
 import { useComposerCommands } from '~/composables/useComposerCommands'
@@ -70,6 +71,7 @@ const commandRunning = ref(false)
 const mockState = shallowRef(transcriptState(mockMessages()))
 const mockControls = shallowRef<ServerRequest[]>([])
 const viewMessages = computed(() => mock.value ? mockState.value.messages : messages.value)
+const displayMessages = computed(() => conversationMessages(viewMessages.value))
 const viewStatus = computed(() => mock.value ? mockState.value.status : status.value)
 const viewControls = computed(() => mock.value ? mockControls.value : controls.value)
 const mockWorking = computed(() => mock.value && mockState.value.status !== 'ready')
@@ -541,9 +543,10 @@ watch(hasContent, (value) => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="hidden items-center gap-3 border-b border-(--ui-border) px-4 py-2.5 md:flex">
-      <p class="truncate text-[13px] font-medium text-neutral-300">
-        {{ title }}
+    <header class="relative hidden min-h-16 items-center gap-3 px-6 py-3 md:flex">
+      <p class="absolute left-1/2 flex max-w-[55%] -translate-x-1/2 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
+        <UIcon name="i-lucide-message-circle" class="size-3.5 shrink-0 text-(--chat-muted)" />
+        <span class="truncate">{{ title }}</span>
       </p>
       <div class="ml-auto flex shrink-0 items-center gap-2">
         <button
@@ -555,7 +558,7 @@ watch(hasContent, (value) => {
         >
           <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-3.5" />
         </button>
-        <span class="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-neutral-400">
+        <span class="max-w-[11rem] shrink-0 truncate rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-neutral-400">
           {{ mock ? 'mock' : model }}
         </span>
       </div>
@@ -564,11 +567,11 @@ watch(hasContent, (value) => {
     <div class="relative flex min-h-0 flex-1 flex-col">
       <div
         ref="viewport"
-        class="min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity"
+        class="chat-viewport min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity"
         :class="stale ? 'opacity-40' : ''"
         @scroll="onScroll"
       >
-        <div ref="transcript" class="mx-auto w-full max-w-3xl px-4 pt-6 text-[15px] leading-7">
+        <div ref="transcript" class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
           <div v-if="mock || (historyStatus === 'success' && nextOffset !== null)" class="flex justify-center pb-4" aria-live="polite">
             <UButton
               color="neutral"
@@ -587,7 +590,10 @@ watch(hasContent, (value) => {
               <UChatMessages
                 should-auto-scroll
                 :should-scroll-to-bottom="false"
-                :messages="viewMessages"
+                :messages="displayMessages"
+                :user="{ variant: 'naked', ui: { container: 'max-w-[88%] sm:max-w-[78%] pb-0', content: 'p-0' } }"
+                :assistant="{ ui: { container: 'pb-0', content: 'p-0' } }"
+                :ui="{ root: 'gap-5 px-0 pb-6 [&>article]:last-of-type:min-h-0' }"
                 :status="viewStatus"
                 :spacing-offset="140"
               >
@@ -658,7 +664,7 @@ watch(hasContent, (value) => {
       </div>
     </div>
 
-    <div class="mx-auto w-full max-w-3xl px-4">
+    <div class="chat-lane px-3 sm:px-6">
       <ChatGatewayControls
         :controls="viewControls"
         :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached) || answering"
@@ -706,7 +712,7 @@ watch(hasContent, (value) => {
 
     <!-- One compact trigger; the labelled switches live in a popover so nothing is guesswork
          on a phone and the strip cannot squeeze the transcript it is meant to judge. -->
-    <div v-if="mock" class="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 pb-2">
+    <div v-if="mock" class="chat-lane flex items-center gap-2 px-3 sm:px-6">
       <UPopover :content="{ align: 'start', side: 'top' }">
         <UButton
           size="sm"

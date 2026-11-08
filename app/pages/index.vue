@@ -33,21 +33,26 @@ async function submit() {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex flex-1 flex-col items-center justify-center px-4">
-      <h1 class="mb-6 text-2xl font-semibold tracking-tight text-(--ui-text-highlighted)">
+    <div class="flex flex-1 flex-col items-center justify-center px-4 pb-[12vh]">
+      <UIcon name="i-lucide-orbit" class="mb-5 size-9 text-neutral-500" />
+      <h1 class="mb-2 text-2xl font-medium tracking-tight text-(--ui-text-highlighted)">
         What's on your mind?
       </h1>
+      <p class="mb-10 text-sm text-(--chat-muted)">
+        A conversation with your own agent.
+      </p>
+      <div class="w-full">
+        <ChatComposer
+          v-model="input"
+          :status="creating ? 'submitted' : 'ready'"
+          :disabled="creating || readonly"
+          :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
+          @submit="submit"
+        />
+      </div>
+      <p v-if="error" class="px-4 pt-3 text-center text-sm text-(--ui-error)" role="alert">
+        {{ error }}
+      </p>
     </div>
-
-    <ChatComposer
-      v-model="input"
-      :status="creating ? 'submitted' : 'ready'"
-      :disabled="creating || readonly"
-      :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
-      @submit="submit"
-    />
-    <p v-if="error" class="px-4 pb-3 text-center text-sm text-(--ui-error)" role="alert">
-      {{ error }}
-    </p>
   </div>
 </template>

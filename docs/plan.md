@@ -283,7 +283,18 @@ not reaching the request no longer apply.
   A `ResizeObserver` follows the bottom until the user scrolls up, covering
   markdown/highlighting that settles after the first DOM update. Older content uses native
   scroll anchoring.
-- `pnpm test` runs 74 Node built-in tests in eleven files: history mapping/pagination
+- Presentation: the workspace is a charcoal surface (`#111`) with a darker sidebar and a
+  centred 60rem chat lane. Stored assistant/tool segments with the same role are merged into
+  one turn for display (`shared/chat-presentation.ts`) without touching the underlying
+  messages, so history and the live reducer stay unchanged. Each turn renders as one
+  collapsed `<details>` chain — "Thinking…", "Using <tool>…" while working, otherwise
+  "Used N tools" with distinct tool names and `failed`/`stopped`/`unavailable` counts — above a
+  rounded bubble; user turns sit right, assistant turns left. Native `<details>`/`<summary>`
+  gives keyboard and screen-reader support without extra state. The composer shares the lane
+  with a rounded field, and the new-chat page centres its composer under the prompt.
+  Markdown headings, lists and tables are scaled down inside a bubble so answers read as
+  conversation.
+- `pnpm test` runs 77 Node built-in tests in twelve files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
@@ -301,7 +312,9 @@ not reaching the request no longer apply.
   a same-token refresh, refusal of stale acceptance/movement, selection preservation, closing
   during a refresh, kind changes, an empty refresh not reissuing the request, an older
   response not replacing newer rows, and a failure clearing rows without autonomous retry
-  (`tests/composer-commands.test.ts`).
+  (`tests/composer-commands.test.ts`), and the chat presentation layer — one turn from
+  consecutive assistant segments, collapsed activity counts/names/status, and live
+  "Thinking…"/"Using …" summaries (`tests/chat-presentation.test.ts`, 3 tests).
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding

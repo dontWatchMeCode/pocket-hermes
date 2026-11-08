@@ -84,16 +84,16 @@ function stateLabel(state: string) {
 </script>
 
 <template>
-  <nav class="no-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-2 pb-6">
+  <nav class="no-scrollbar flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-2.5 pb-6" aria-label="Chats">
     <div class="flex gap-2">
       <template v-if="!searchOpen">
         <UButton
           block
           color="neutral"
-          variant="subtle"
+          variant="ghost"
           icon="i-lucide-plus"
           label="New chat"
-          class="justify-start rounded-xl"
+          class="min-h-10 justify-start rounded-full bg-white/5 px-3.5"
           :disabled="mock"
           :title="mock ? 'Leave mock mode to start a real chat' : undefined"
           @click="emit('newChat')"
@@ -102,7 +102,7 @@ function stateLabel(state: string) {
           color="neutral"
           variant="subtle"
           icon="i-lucide-search"
-          class="rounded-xl"
+          class="size-10 shrink-0 justify-center rounded-full"
           aria-label="Search chats"
           @click="openSearch"
         />
@@ -121,21 +121,21 @@ function stateLabel(state: string) {
     </div>
 
     <div v-for="section in sections" :key="section.id" class="flex flex-col gap-0.5">
-      <p class="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+      <p class="px-3 pb-1 text-xs font-medium text-(--chat-muted)">
         {{ section.label }}
       </p>
       <div v-for="session in section.items" :key="session.id" class="group relative">
         <button
           type="button"
-          class="flex w-full items-center gap-2 rounded-lg py-2 pl-2 pr-8 text-left text-[13.5px] leading-5 text-neutral-300 transition-colors hover:bg-white/5 hover:text-white"
-          :class="session.id === activeId && 'bg-white/10 text-white'"
+          class="flex min-h-12 w-full items-center gap-3 rounded-2xl py-2 pl-2.5 pr-8 text-left text-[13px] leading-5 text-(--ui-text) transition-colors hover:bg-white/5"
+          :class="session.id === activeId && 'bg-white/8'"
+          :aria-current="session.id === activeId ? 'page' : undefined"
           @pointerdown="prefetch(session.id)"
           @focus="prefetch(session.id)"
           @click="emit('select', session.id)"
         >
           <span
-            class="grid shrink-0 place-items-center overflow-hidden transition-all duration-200 ease-out"
-            :class="stateOf(session.id) === 'idle' ? 'w-0 opacity-0' : 'mr-2 w-3.5 opacity-100'"
+            class="grid size-8 shrink-0 place-items-center rounded-full bg-white/8 text-(--chat-muted)"
             :role="stateOf(session.id) === 'idle' ? undefined : 'img'"
             :aria-label="stateLabel(stateOf(session.id)) || undefined"
             :title="stateLabel(stateOf(session.id)) || undefined"
@@ -145,6 +145,7 @@ function stateLabel(state: string) {
               class="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white"
             />
             <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
+            <UIcon v-else name="i-lucide-message-circle" class="size-3.5" />
           </span>
           <span class="truncate">{{ session.title }}</span>
         </button>

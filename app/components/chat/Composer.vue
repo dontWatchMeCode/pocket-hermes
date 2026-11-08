@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
 
 <template>
   <form
-    class="sticky bottom-0 mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+    class="chat-lane sticky bottom-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
     @submit.prevent="send"
     @dragover="onDragOver"
     @dragenter="onDragEnter"
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
     @drop="onDrop"
   >
     <div
-      class="flex flex-col gap-1.5 rounded-3xl border bg-(--ui-bg-elevated) px-3 py-2 shadow-sm transition-colors focus-within:border-(--ui-border-accented)"
+      class="flex flex-col gap-1.5 rounded-[1.75rem] border bg-(--chat-panel) px-2 py-1.5 transition-colors focus-within:border-(--ui-border-accented)"
       :class="dragging ? 'border-(--ui-primary)' : 'border-(--ui-border)'"
     >
       <div
@@ -269,13 +269,13 @@ onBeforeUnmount(() => {
         >
         <UButton
           v-if="canAttach"
-          icon="i-lucide-paperclip"
+          icon="i-lucide-plus"
           color="neutral"
           variant="ghost"
           size="sm"
           :disabled="locked || chips.length >= MAX_ATTACHMENTS"
           aria-label="Attach files"
-          class="mb-0.5 rounded-full"
+          class="mb-0.5 size-9 justify-center rounded-full"
           @click="fileInput?.click()"
         />
         <textarea
@@ -315,10 +315,10 @@ onBeforeUnmount(() => {
           v-else
           type="submit"
           :icon="sending ? 'i-lucide-loader-circle' : 'i-lucide-arrow-up'"
-          color="primary"
+          color="neutral"
           size="sm"
           aria-label="Send"
-          class="mb-0.5 rounded-full disabled:opacity-40"
+          class="mb-0.5 rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :class="sending && 'animate-spin'"
           :disabled="!canSend"
         />

@@ -47,11 +47,12 @@ watch(() => mock.value, (on) => {
 <template>
   <div class="flex h-dvh overflow-hidden bg-(--ui-bg) text-(--ui-text)">
     <aside
-      class="hidden w-64 shrink-0 flex-col border-r border-(--ui-border) pt-4 md:flex"
+      class="hidden w-[17rem] shrink-0 flex-col border-r border-(--ui-border) bg-(--chat-sidebar) pt-5 md:flex"
     >
-      <div class="flex items-center gap-2 px-4 pb-3 text-sm font-semibold tracking-tight">
+      <div class="flex items-center gap-2.5 px-5 pb-5 text-base font-semibold tracking-tight">
+        <UIcon name="i-lucide-orbit" class="size-5 text-neutral-400" />
         Hermes
-        <span v-if="readonly" class="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
+        <span v-if="readonly" class="ml-auto rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
           read-only
         </span>
       </div>
@@ -65,7 +66,12 @@ watch(() => mock.value, (on) => {
       />
     </aside>
 
-    <USlideover v-model:open="drawerOpen" side="left" title="Sessions">
+    <USlideover
+      v-model:open="drawerOpen"
+      side="left"
+      title="Chats"
+      :ui="{ content: 'bg-(--chat-sidebar)' }"
+    >
       <template #body>
         <SessionList
           :groups="groups"
@@ -87,7 +93,7 @@ watch(() => mock.value, (on) => {
           aria-label="Open sessions"
           @click="drawerOpen = true"
         />
-        <span class="min-w-0 flex-1 truncate text-sm font-semibold">{{ currentTitle }}</span>
+        <span class="min-w-0 flex-1 truncate text-center text-sm font-medium">{{ currentTitle }}</span>
         <span v-if="mock" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400" title="Mock — no prompts, no model turns">
           mock
         </span>
