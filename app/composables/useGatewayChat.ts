@@ -10,6 +10,8 @@ import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, s
 import { cachedHistory, fetchHistory } from './useHistoryCache'
 import { setSessionActivity } from './useActiveSessions'
 
+const FRESH_MS = 10_000
+
 /** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
 class AttachmentRefusedError extends Error {}
 
@@ -75,9 +77,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     return { text: raw, attached: false }
   }
 
+  let firstLoad = true
   async function loadHistory() {
     try {
-      const result = await fetchHistory(id)
+      // A page prefetched on hover a moment ago is current; a reattach always refetches.
+      const result = await fetchHistory(id, firstLoad ? FRESH_MS : 0)
+      firstLoad = false
       if (disposed) return
       const boundary = result.messages.length ? Math.min(...result.messages.map(message => Number(message.id))) : Infinity
       const older = messages.value.filter(message => Number.isFinite(Number(message.id)) && Number(message.id) < boundary)
@@ -167,9 +172,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       }
       hydrating.value = false
       flushBuffer()
-      // A turn that is not running cannot have an unconfirmed outcome left over.
-      const recovery = pendingRecord(snapshot.running ? sessionStorage.getItem(pendingKey) : null)
-      uncertainPrompt.value = recovery.text
+      const recovery = pendingRecord(sessionStorage.getItem(pendingKey))
+      // A turn that is not running is settled only if history shows it; a prompt that never
+      // reached the gateway must stay offered for copying, not vanish.
+      const stored = !recovery.text || messages.value.some(message => message.role === 'user'
+        && message.parts.some(part => part.type === 'text' && part.text.trim() === recovery.text))
+      uncertainPrompt.value = snapshot.running || !stored ? recovery.text : ''
       // A file-only turn has no text to show, but it still may be running.
       uncertain.value = Boolean(snapshot.running) && !recovery.text && recovery.attached
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
