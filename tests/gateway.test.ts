@@ -4,7 +4,7 @@ import { JsonRpcRequestChannel } from '../third_party/hermes/json-rpc-channel.ts
 import { gatewayAuthenticator } from '../server/utils/gateway-auth.ts'
 import { gatewayRequest } from '../server/utils/gateway-policy.ts'
 import { hostAllowed, originAllowed } from '../server/utils/host.ts'
-import { applyGatewayEvent, transcriptState } from '../shared/gateway-transcript.ts'
+import { applyGatewayEvent, reopenRunningCalls, transcriptState } from '../shared/gateway-transcript.ts'
 
 test('Desktop channel advertises interactive requests and correlates RPC replies', async () => {
   const sent: Record<string, unknown>[] = []
@@ -174,4 +174,18 @@ test('a null delta is a segment boundary', () => {
   state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: null } })
   state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Two' } })
   assert.deepEqual(state.messages[0]?.parts.map(part => part.type === 'text' && part.text), ['One', 'Two'])
+})
+
+test('a reattached turn finishes its stored running call instead of duplicating it', () => {
+  const stored = reopenRunningCalls([
+    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Go' }] },
+    { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'unavailable' } }] }
+  ])
+  const call = stored[1]!.parts[0]
+  assert.equal(call?.type === 'data-tool' && call.data.state, 'running')
+  let state = applyGatewayEvent(transcriptState(stored), { type: 'message.start' })
+  state = applyGatewayEvent(state, { type: 'tool.complete', payload: { tool_id: 'c1', name: 'terminal', result: 'one' } })
+  const tools = state.messages.flatMap(message => message.parts.filter(part => part.type === 'data-tool'))
+  assert.equal(tools.length, 1)
+  assert.equal(tools[0]?.type === 'data-tool' && tools[0].data.state, 'completed')
 })

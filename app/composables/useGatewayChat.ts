@@ -3,7 +3,7 @@ import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
-import { applyGatewayEvent, closeOpenParts, transcriptState } from '~~/shared/gateway-transcript'
+import { applyGatewayEvent, closeOpenParts, reopenRunningCalls, transcriptState } from '~~/shared/gateway-transcript'
 import type { ChatMessage, HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
@@ -156,6 +156,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (stale()) return
       const inflight = snapshot.inflight
       if (snapshot.running || inflight?.streaming) {
+        // History already holds this turn's calls; a call without a result is still running.
+        messages.value = reopenRunningCalls(messages.value)
         const last = messages.value.at(-1)
         const lastText = last?.parts.find(part => part.type === 'text')
         const alreadyStored = last?.role === 'user' && lastText?.type === 'text' && lastText.text === inflight?.user

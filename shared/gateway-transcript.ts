@@ -113,9 +113,15 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       break
     case 'tool.start':
     case 'tool.complete': {
-      const message = assistant()
       const callId = String(payload.tool_id ?? '')
       if (!callId) break
+      // After a reattach mid-turn the call is a stored history row, not part of the live
+      // message: finish it there instead of adding a second copy.
+      if (event.type === 'tool.complete' && completeStoredCall(next, callId, payload)) {
+        next.status = 'streaming'
+        break
+      }
+      const message = assistant()
       const index = message.parts.findLastIndex(part => part.type === 'data-tool' && part.data.callId === callId && part.data.state === 'running')
       const previous = index < 0 ? undefined : message.parts[index]
       const old = previous?.type === 'data-tool' ? previous.data : undefined
@@ -177,4 +183,29 @@ export function closeOpenParts(state: TranscriptState, toolState: 'interrupted' 
       })
     }
   })
+}
+
+function completeStoredCall(state: TranscriptState, callId: string, payload: Record<string, unknown>): boolean {
+  if (state.messages.find(message => message.id === state.activeId)?.parts.some(part => part.type === 'data-tool' && part.data.callId === callId && part.data.state === 'running')) return false
+  for (let index = state.messages.length - 1; index >= 0; index--) {
+    const message = state.messages[index]!
+    const at = message.parts.findIndex(part => part.type === 'data-tool' && part.data.callId === callId && !Object.hasOwn(part.data, 'output'))
+    if (at < 0) continue
+    const part = message.parts[at]!
+    if (part.type !== 'data-tool') return false
+    const output = payload.result ?? payload.result_text ?? payload.summary
+    const parts = [...message.parts]
+    parts[at] = { ...part, data: { ...part.data, output, state: toolFailed(output) ? 'failed' : 'completed', duration: typeof payload.duration_s === 'number' ? payload.duration_s : undefined } }
+    state.messages[index] = { ...message, parts }
+    return true
+  }
+  return false
+}
+
+/** A resumed running turn: its stored calls without a result are still running, not lost. */
+export function reopenRunningCalls(messages: ChatMessage[]): ChatMessage[] {
+  const start = messages.findLastIndex(message => message.role === 'user') + 1
+  return messages.map((message, index) => index < start || !message.parts.some(part => part.type === 'data-tool' && !Object.hasOwn(part.data, 'output'))
+    ? message
+    : { ...message, parts: message.parts.map(part => part.type === 'data-tool' && !Object.hasOwn(part.data, 'output') ? { ...part, data: { ...part.data, state: 'running' as const } } : part) })
 }
