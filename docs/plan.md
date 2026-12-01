@@ -273,18 +273,20 @@ not reaching the request no longer apply.
   row id. It returns `nextOffset` (`offset + 100`) or `null` on a short page, plus `latestId`
   to exclude post-open turns if newer rows shift offsets. The old full-history loop over the
   endpoint's 500-row clamp is gone.
-- The client opens the newest page, then loads older pages on scroll-up (`scrollTop < 160`)
-  and through a "Load older messages" button; after a failure the button reads
-  "Could not load older messages — retry". Prepending keeps the message being read in place
-  by applying the height delta, with `overflow-anchor: none` during the swap.
-- Mount scrolls once: `UChatMessages`' initial scroll-to-bottom is disabled
-  (`:should-scroll-to-bottom="false"`) and the transcript is positioned
-  (`scrollTop = scrollHeight`) after the markdown Suspense boundary resolves and before
-  it is revealed (`invisible` until `historyReady`). History fetches are client-only to
-  keep the server and hydration loading states consistent.
-  A `ResizeObserver` follows the bottom until the user scrolls up, covering
-  markdown/highlighting that settles after the first DOM update. Older content uses native
-  scroll anchoring.
+- The client opens the newest page; older pages load as endless scroll — an
+  `IntersectionObserver` sentinel 1200px above the top, re-armed after each page so a short
+  page keeps loading. There is no button; a failed page shows "Could not load older messages
+  — retry" in its place. An older page folds the orphan result at its newer neighbour's head
+  back into its own tool call (`prependPage`).
+- The transcript is a `flex-col-reverse` viewport (`useTranscriptScroll`), not `UChatMessages`:
+  the browser keeps it on the bottom while it streams and keeps the reading position while
+  older rows prepend, with no `scrollTop` writes, so iOS momentum scrolling survives
+  endless loading. Only two cases write, and only above the live edge: a streaming turn keeps
+  the topmost visible block in place, and opening/closing a `<details>` keeps its summary in
+  place. Late-rendering history (markdown, images) is left to the layout. Merged turns and
+  their parts carry keys that survive both prepending and streaming (`turn-before-<user id>`,
+  `<row id>:<part index>`), so loading never remounts what is on screen. A "Working…" row
+  stands in while a turn runs with nothing visibly live.
 - Presentation: the workspace is a charcoal surface (`#111`) with a darker sidebar and a
   centred 60rem chat lane. Stored assistant/tool segments with the same role are merged into
   one turn for display (`shared/chat-presentation.ts`) without touching the underlying

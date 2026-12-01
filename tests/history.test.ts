@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HISTORY_PAGE_SIZE, historyPage } from '../server/utils/history.ts'
 import type { HermesMessage } from '../server/utils/hermes.ts'
+import { prependPage, type ChatMessage } from '../shared/chat.ts'
 
 function row(id: number, overrides: Partial<HermesMessage> = {}): HermesMessage {
   return {
@@ -51,4 +52,17 @@ test('history restores tool-only assistant rows and pairs results by unresolved 
   const second = page.messages[1]?.parts[0]
   assert.equal(first?.type === 'data-tool' && first.data.output, '/workspace')
   assert.equal(second?.type === 'data-tool' && second.data.state, 'failed')
+})
+
+test('an older page takes back the orphan result of its own tool call', () => {
+  const older: ChatMessage[] = [{ id: '1', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'unavailable' } }] }]
+  const current: ChatMessage[] = [
+    { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', output: 'ok', state: 'completed' } }] },
+    { id: '3', role: 'assistant', parts: [{ type: 'text', text: 'Done', state: 'done' }] }
+  ]
+  const merged = prependPage([...older, { id: '3', role: 'user', parts: [] }], current, 3)
+  assert.deepEqual(merged.map(message => message.id), ['1', '3'])
+  const part = merged[0]!.parts[0]
+  assert.equal(part?.type === 'data-tool' && part.data.output, 'ok')
+  assert.equal(part?.type === 'data-tool' && part.data.state, 'completed')
 })

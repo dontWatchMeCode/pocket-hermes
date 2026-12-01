@@ -7,15 +7,29 @@ export function isActivityPart(part: Part): part is ActivityPart {
   return part.type === 'reasoning' || part.type === 'data-tool'
 }
 
-/** Stored assistant/tool segments and a live turn share the same presentation. */
-export function conversationMessages(messages: ChatMessage[]): ChatMessage[] {
-  const result: ChatMessage[] = []
+/** A transcript row as drawn: `keys[i]` names `parts[i]` by the stored row it came from. */
+export type DisplayMessage = ChatMessage & { keys: string[] }
+
+/**
+ * Stored assistant/tool segments and a live turn share the same presentation. Keys must
+ * survive older pages joining a turn at the top and the live turn growing at the bottom, or
+ * Vue remounts (or re-feeds) what is on screen and the transcript jumps: a merged turn is
+ * named after the user message that follows it (or `turn-tail`), and each part after its
+ * source row and position there.
+ */
+export function conversationMessages(messages: ChatMessage[]): DisplayMessage[] {
+  const result: DisplayMessage[] = []
   for (const message of messages) {
     const previous = result.at(-1)
+    const keys = message.parts.map((_, index) => `${message.id}:${index}`)
     if (message.role === 'assistant' && previous?.role === 'assistant') {
       previous.parts.push(...message.parts)
+      previous.keys.push(...keys)
     } else {
-      result.push(message.role === 'assistant' ? { ...message, parts: [...message.parts] } : message)
+      if (previous?.role === 'assistant') previous.id = `turn-before-${message.id}`
+      result.push(message.role === 'assistant'
+        ? { ...message, id: 'turn-tail', parts: [...message.parts], keys }
+        : { ...message, keys })
     }
   }
   return result

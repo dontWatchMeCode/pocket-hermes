@@ -82,6 +82,10 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       // makes a resume snapshot at segment N work: the snapshot is not its prefix.
       next.segmentStart = message.parts.length
       if (offset !== undefined) next.segmentBase = offset
+      // Only the newest text/reasoning part is live: answer text after a thought ends it.
+      message.parts = message.parts.map(part => (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming'
+        ? { ...part, state: 'done' as const }
+        : part)
       message.parts.push({ type, text: value, state: 'streaming' })
     }
     next.sealed = false
@@ -141,16 +145,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = { type: 'text', text: payload.text, state: 'done' }
         else message.parts.push({ type: 'text', text: payload.text, state: 'done' })
       }
-      for (let index = 0; index < next.messages.length; index++) {
-        const current = next.messages[index]!
-        const closed = current.parts.map((part) => {
-          if (part.type === 'data-tool' && part.data.state === 'running') {
-            return { ...part, data: { ...part.data, state: payload.status === 'interrupted' ? 'interrupted' : 'unavailable' } as ToolActivity }
-          }
-          return part.type === 'text' || part.type === 'reasoning' ? { ...part, state: 'done' as const } : part
-        })
-        next.messages[index] = closed === current.parts ? current : { ...current, parts: closed }
-      }
+      closeOpenParts(next, payload.status === 'interrupted' ? 'interrupted' : 'unavailable')
       next.status = payload.status === 'error' ? 'error' : 'ready'
       // Keep a gap warning raised during the turn; only a real failure message replaces it.
       if (typeof payload.error === 'string' && payload.error) next.error = payload.error
@@ -158,9 +153,25 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       break
     }
     case 'error':
+      // A failed turn sends no `message.complete`; nothing it started is still running.
+      closeOpenParts(next, 'unavailable')
       next.error = String(payload.message ?? 'Gateway reported an error')
       next.status = 'error'
       break
   }
   return next
+}
+
+/** Settle every live part: spinners must not outlive the turn that started them. */
+export function closeOpenParts(state: TranscriptState, toolState: 'interrupted' | 'unavailable') {
+  state.messages = state.messages.map((message) => {
+    if (!message.parts.some(part => part.type === 'data-tool' ? part.data.state === 'running' : (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming')) return message
+    return {
+      ...message,
+      parts: message.parts.map((part) => {
+        if (part.type === 'data-tool' && part.data.state === 'running') return { ...part, data: { ...part.data, state: toolState } }
+        return (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming' ? { ...part, state: 'done' as const } : part
+      })
+    }
+  })
 }

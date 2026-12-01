@@ -1,20 +1,22 @@
 <script setup lang="ts">
-import { isTextUIPart } from 'ai'
-import type { ChatMessage } from '~~/shared/chat'
+import type { DisplayMessage } from '~~/shared/chat-presentation'
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
 import { isActivityPart } from '~~/shared/chat-presentation'
 
-const props = defineProps<{ message: ChatMessage }>()
+const props = defineProps<{ message: DisplayMessage }>()
 
-const activity = computed(() => props.message.role === 'assistant' ? props.message.parts.filter(isActivityPart) : [])
-const text = computed(() => props.message.parts.filter(isTextUIPart))
+const entries = computed(() => props.message.parts.map((part, index) => ({ part, key: props.message.keys[index]! })))
+const activity = computed(() => props.message.role === 'assistant'
+  ? entries.value.flatMap(({ part, key }) => isActivityPart(part) ? [{ part, key }] : [])
+  : [])
+const text = computed(() => entries.value.flatMap(({ part, key }) => part.type === 'text' ? [{ part, key }] : []))
 </script>
 
 <template>
   <div class="chat-message-content">
-    <ChatActivityChain v-if="activity.length" :parts="activity" />
+    <ChatActivityChain v-if="activity.length" :entries="activity" />
     <div v-if="text.length" class="chat-bubble" :class="message.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-assistant'">
-      <template v-for="(part, index) in text" :key="`${message.id}-${index}`">
+      <template v-for="{ part, key } in text" :key="key">
         <ChatComark
           v-if="message.role === 'assistant'"
           :value="part.text"

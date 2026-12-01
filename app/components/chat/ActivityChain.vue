@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { activitySummary, type ActivityPart } from '~~/shared/chat-presentation'
 
-const props = defineProps<{ parts: ActivityPart[] }>()
-const summary = computed(() => activitySummary(props.parts))
+const props = defineProps<{ entries: { part: ActivityPart, key: string }[] }>()
+const summary = computed(() => activitySummary(props.entries.map(entry => entry.part)))
 </script>
 
 <template>
@@ -15,7 +15,7 @@ const summary = computed(() => activitySummary(props.parts))
       <span v-if="summary.issues" class="shrink-0 text-amber-500">{{ summary.issues }}</span>
     </summary>
     <div class="activity-details">
-      <template v-for="(part, index) in parts" :key="part.type === 'data-tool' ? `${part.data.callId}-${index}` : `thought-${index}`">
+      <template v-for="{ part, key } in entries" :key="key">
         <ChatToolActivity v-if="part.type === 'data-tool'" :tool="part.data" />
         <div v-else class="py-1.5">
           <p class="mb-1 text-xs font-medium text-(--chat-muted)">

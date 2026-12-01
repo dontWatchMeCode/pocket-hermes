@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
-import type { HistoryPage } from '~~/shared/chat'
+import { prependPage, type HistoryPage } from '~~/shared/chat'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
@@ -40,16 +40,13 @@ async function dropAttachment(id: string) {
 }
 const viewport = ref<HTMLElement>()
 const transcript = ref<HTMLElement>()
-const followBottom = ref(true)
-let lastScrollTop = 0
-const mounted = ref(false)
-const historyReady = ref(false)
+const sentinel = ref<HTMLElement>()
 const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
+const { prepend, rearm, toBottom } = useTranscriptScroll({ viewport, content: transcript, sentinel, live: () => busy.value, onTop: () => void loadOlder() })
 const { messages, status, error, historyPending, historyError, page: data, attached, ready, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
-const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 const {
   open: suggestionsOpen,
@@ -160,8 +157,7 @@ function toggleWorking() {
     status: 'streaming',
     messages: [...mockState.value.messages, ...mockRunningTurn()]
   }
-  followBottom.value = true
-  void scrollTranscriptToBottom()
+  toBottom()
   setSessionActivity(id, 'working')
   startStream()
 }
@@ -221,15 +217,14 @@ function toggleLongTranscript() {
   stopMockWorking()
   mockControls.value = []
   mockState.value = transcriptState(mockLongTranscript())
-  followBottom.value = true
-  void scrollTranscriptToBottom()
+  toBottom()
 }
 
 function clearMock() {
   stopMockWorking()
   mockControls.value = []
   mockState.value = transcriptState()
-  followBottom.value = true
+  toBottom()
 }
 
 onBeforeUnmount(() => {
@@ -272,78 +267,53 @@ const hasContent = computed(() =>
 // end in the same spinner, instead of stacking two status lines above the composer.
 const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !ready.value || pending.value.id === id))
 
-watch([historyStatus, data, mounted, initialising], () => {
-  if (mock.value) return
-  if (historyStatus.value !== 'success' || !mounted.value) return
-  nextOffset.value = data.value?.nextOffset ?? null
-  historyBoundary = data.value?.latestId ?? null
-  // Nothing to position: reveal the empty state once the gateway is attached.
-  if (!hasContent.value && !initialising.value) historyReady.value = true
+watch(data, (page) => {
+  if (mock.value || !page) return
+  nextOffset.value = page.nextOffset
+  historyBoundary = page.latestId
 }, { immediate: true })
 
-async function scrollTranscriptToBottom() {
-  await nextTick()
-  if (viewport.value) viewport.value.scrollTop = viewport.value.scrollHeight
-}
-
-async function revealHistory() {
-  if (historyReady.value) return
-  await scrollTranscriptToBottom()
-  historyReady.value = true
-}
-
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
+// The turn is running but nothing on screen is visibly live (sent, between tools…).
+const thinking = computed(() => {
+  if (!busy.value) return false
+  const last = displayMessages.value.at(-1)
+  return last?.role !== 'assistant' || !last.parts.some(part => part.type === 'data-tool'
+    ? part.data.state === 'running'
+    : (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming')
+})
 // The transcript is on screen but the socket is not attached: fade it, float the bar.
 // In mock mode a toggle drives the same state so it can be checked without killing anything.
 const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.value)
 
+/**
+ * Endless scroll upward. Offsets count from the newest row, so rows stored meanwhile only
+ * make the next page overlap (deduplicated by id); the boundary drops rows that the live
+ * transcript already shows under a local id.
+ */
 async function loadOlder() {
-  if (mock.value) return
-  if (nextOffset.value === null || loadingOlder.value || busy.value || !historyReady.value) return
+  if (mock.value || nextOffset.value === null || loadingOlder.value || olderError.value || initialising.value) return
   loadingOlder.value = true
-  olderError.value = false
   try {
     const page = await $fetch<HistoryPage>(`/api/sessions/${id}/messages`, {
       query: { offset: nextOffset.value }
     })
-    if (busy.value) return
-    const el = viewport.value
-    const height = el?.scrollHeight ?? 0
-    const top = el?.scrollTop ?? 0
-    followBottom.value = false
-    if (el) el.style.overflowAnchor = 'none'
-    const existing = new Set(messages.value.map(message => message.id))
-    messages.value = [
-      ...page.messages.filter(message => !existing.has(message.id)
-        && historyBoundary !== null && Number(message.id) <= historyBoundary),
-      ...messages.value
-    ]
+    prepend(() => {
+      messages.value = prependPage(page.messages, messages.value, historyBoundary)
+    })
     nextOffset.value = page.nextOffset
-    await nextTick()
-    // Prepending history must leave the message being read in the same place.
-    if (el) {
-      el.scrollTop = top + el.scrollHeight - height
-      el.style.overflowAnchor = ''
-    }
   } catch {
     olderError.value = true
   } finally {
-    if (viewport.value) viewport.value.style.overflowAnchor = ''
     loadingOlder.value = false
   }
+  await nextTick()
+  rearm()
 }
 
-function onScroll() {
-  const el = viewport.value
-  const previousTop = lastScrollTop
-  if (el) {
-    if (el.scrollTop < lastScrollTop) followBottom.value = false
-    else if (el.scrollHeight - el.scrollTop - el.clientHeight < 100) followBottom.value = true
-    lastScrollTop = el.scrollTop
-  }
-  if (el && el.scrollTop < 160 && el.scrollTop < previousTop && el.scrollHeight > el.clientHeight && !olderError.value) {
-    void loadOlder()
-  }
+function retryOlder() {
+  olderError.value = false
+  void loadOlder()
 }
 
 const { sessions } = useSessions()
@@ -466,13 +436,13 @@ function submit() {
   const command = mock.value ? null : parseSlashCommand(input.value)
   if (command) {
     if (commandRunning.value && !['stop', 'new', 'clear', 'reset'].includes(command.name)) return
-    followBottom.value = true
+    toBottom()
     input.value = ''
     closeSuggestions()
     void executeSlash(command)
     return
   }
-  followBottom.value = true
+  toBottom()
   input.value = ''
   closeSuggestions()
   if (mock.value) {
@@ -504,22 +474,6 @@ watch(ready, (value) => {
   submit()
 }, { immediate: true })
 
-onMounted(() => {
-  mounted.value = true
-  if (mock.value) historyReady.value = true
-  // Markdown/highlighting can finish after Vue's first DOM update.
-  const observer = new ResizeObserver(() => {
-    if (followBottom.value && historyReady.value && viewport.value) {
-      viewport.value.scrollTop = viewport.value.scrollHeight
-    }
-  })
-  if (transcript.value) observer.observe(transcript.value)
-  onBeforeUnmount(() => {
-    observer.disconnect()
-    if (mock.value) setSessionActivity(id, null)
-  })
-})
-
 watch(() => mock.value, (value) => {
   // The socket itself is suspended by the layout, which outlives this page.
   if (value) mockDisconnected.value = false
@@ -527,19 +481,12 @@ watch(() => mock.value, (value) => {
     setSessionActivity(id, 'working')
     startStream()
   }
-  // The query changes on the same component instance, so the Suspense boundary does not
-  // resolve again: re-run the measure-and-scroll step when the real chat comes back.
-  if (value) historyReady.value = true
-  else {
-    void scrollTranscriptToBottom()
-  }
   if (!value) setSessionActivity(id, null)
 }, { immediate: true })
 
-// The mock transcript paints synchronously; nothing to measure under a spinner.
-watch(hasContent, (value) => {
-  if (mock.value && value) historyReady.value = true
-}, { immediate: true })
+onBeforeUnmount(() => {
+  if (mock.value) setSessionActivity(id, null)
+})
 </script>
 
 <template>
@@ -566,47 +513,54 @@ watch(hasContent, (value) => {
     </header>
 
     <div class="relative flex min-h-0 flex-1 flex-col">
+      <!-- Reversed so the browser itself keeps the transcript on its live edge: streaming and
+           prepending older pages never write scrollTop. `mb-auto` tops a short transcript. -->
       <div
         ref="viewport"
-        class="chat-viewport min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity"
+        class="chat-viewport flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain transition-opacity [overflow-anchor:none]"
         :class="stale ? 'opacity-40' : ''"
-        @scroll="onScroll"
       >
-        <div ref="transcript" class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
-          <div v-if="mock || (historyStatus === 'success' && nextOffset !== null)" class="flex justify-center pb-4" aria-live="polite">
-            <UButton
-              color="neutral"
-              variant="ghost"
-              :loading="loadingOlder"
-              :disabled="mock || busy || !historyReady"
-              :title="mock ? 'Not available in mock mode' : undefined"
-              @click="loadOlder"
+        <div ref="transcript" class="chat-lane mb-auto px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
+          <div ref="sentinel" aria-hidden="true" />
+          <div v-if="loadingOlder || olderError" class="flex justify-center pb-4 text-sm text-neutral-500" aria-live="polite">
+            <span v-if="loadingOlder" class="flex items-center gap-2">
+              <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
+              Loading older messages…
+            </span>
+            <button
+              v-else
+              type="button"
+              class="underline"
+              @click="retryOlder"
             >
-              {{ olderError ? 'Could not load older messages — retry' : 'Load older messages' }}
-            </UButton>
+              Could not load older messages — retry
+            </button>
           </div>
 
-          <div v-if="hasContent" :class="{ invisible: !historyReady }">
-            <Suspense @resolve="revealHistory">
-              <UChatMessages
-                should-auto-scroll
-                :should-scroll-to-bottom="false"
-                :messages="displayMessages"
-                :user="{ variant: 'naked', ui: { container: 'max-w-[88%] sm:max-w-[78%] pb-0', content: 'p-0' } }"
-                :assistant="{ ui: { container: 'pb-0', content: 'p-0' } }"
-                :ui="{ root: 'gap-5 px-0 pb-6 [&>article]:last-of-type:min-h-0' }"
-                :status="viewStatus"
-                :spacing-offset="140"
+          <Suspense v-if="hasContent">
+            <div class="flex flex-col gap-5 pb-6">
+              <article
+                v-for="message in displayMessages"
+                :key="message.id"
+                data-message
+                class="flex min-w-0"
+                :class="message.role === 'user' ? 'justify-end' : ''"
               >
-                <template #content="{ message }">
+                <div :class="message.role === 'user' ? 'max-w-[88%] sm:max-w-[78%]' : 'w-full min-w-0'">
                   <ChatMessageContent :message="message" />
-                </template>
-              </UChatMessages>
-              <template #fallback>
-                <div class="h-24" />
-              </template>
-            </Suspense>
-          </div>
+                </div>
+              </article>
+              <div
+                v-if="thinking"
+                data-message
+                class="flex items-center gap-2 px-1 text-sm text-(--chat-muted)"
+                role="status"
+              >
+                <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
+                Working…
+              </div>
+            </div>
+          </Suspense>
 
           <div v-else-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             Could not load this conversation — the gateway did not answer.
@@ -652,15 +606,12 @@ watch(hasContent, (value) => {
         </div>
       </div>
 
-      <!-- Covers the transcript while it is measured and scrolled, so the first paint is
-           already at the bottom and nothing jumps when it is revealed. Outside the scroll
-           container so it can never scroll away. -->
       <div
-        v-if="!mock && !historyReady && !historyError"
+        v-if="initialising && !historyError"
         class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
         aria-live="polite"
       >
-        <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
         Loading conversation…
       </div>
     </div>

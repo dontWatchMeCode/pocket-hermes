@@ -14,10 +14,19 @@ test('stored assistant segments form one turn without changing transport/history
   ]
   const original = structuredClone(messages)
   const grouped = conversationMessages(messages)
-  assert.deepEqual(grouped.map(message => message.id), ['user', 'thought', 'user2', 'live'])
+  assert.deepEqual(grouped.map(message => message.id), ['user', 'turn-before-user2', 'user2', 'turn-tail'])
   assert.deepEqual(grouped[1]!.parts.map(part => part.type), ['reasoning', 'data-tool', 'text'])
   assert.deepEqual(messages, original)
   assert.equal(grouped[3]!.parts[0]?.type === 'text' && grouped[3]!.parts[0].state, 'streaming')
+})
+
+test('a turn keeps its key while older rows join it from above', () => {
+  const tail: ChatMessage[] = [
+    { id: '5', role: 'assistant', parts: [{ type: 'text', text: 'B', state: 'done' }] },
+    { id: '6', role: 'user', parts: [{ type: 'text', text: 'Next' }] }
+  ]
+  const older: ChatMessage = { id: '4', role: 'assistant', parts: [{ type: 'text', text: 'A', state: 'done' }] }
+  assert.equal(conversationMessages(tail)[0]!.id, conversationMessages([older, ...tail])[0]!.id)
 })
 
 test('activity summaries count calls but list repeated tool names only once', () => {

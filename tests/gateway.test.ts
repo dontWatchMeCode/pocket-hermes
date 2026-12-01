@@ -147,3 +147,18 @@ test('turn completion does not invent a successful result for unfinished tools',
   assert.equal(part?.type === 'data-tool' && part.data.state, 'interrupted')
   assert.equal(part?.type === 'data-tool' && Object.hasOwn(part.data, 'output'), false)
 })
+
+test('answer text ends the live thought, so the chain stops saying Thinking', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'reasoning.delta', payload: { text: 'Hmm.' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Answer' } })
+  assert.deepEqual(state.messages[0]?.parts.map(part => 'state' in part && part.state), ['done', 'streaming'])
+})
+
+test('a gateway error settles running tools and streaming parts', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'Working' } })
+  state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: '1', name: 'terminal' } })
+  state = applyGatewayEvent(state, { type: 'error', payload: { message: 'boom' } })
+  const [text, tool] = state.messages[0]!.parts
+  assert.equal(text?.type === 'text' && text.state, 'done')
+  assert.equal(tool?.type === 'data-tool' && tool.data.state, 'unavailable')
+})
