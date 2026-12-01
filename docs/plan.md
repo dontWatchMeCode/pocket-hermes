@@ -153,7 +153,14 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
   an unconfirmed submit is surfaced as uncertain — an attachments-only turn shows the banner
-  too, with no draft to copy — and never retried automatically. The backoff
+  too, with no draft to copy — and never retried automatically. The `sessionStorage` record
+  (`shared/pending-prompt.ts`) holds the shown text, the transport prompt and the newest stored
+  row id at send time; it is dropped on the `prompt.submit` ACK, and otherwise kept across
+  reloads until a later send succeeds or the reader uses "Copy to draft" or "Dismiss". After a
+  reload the banner waits for attach: a user row stored after the send (matching the transport
+  prompt, or containing the typed text since Hermes rewrites @-refs and images) or a
+  running/queued prompt equal to it confirms it; an attach failure keeps offering the text. An
+  attach that lands while a send still waits for its ACK leaves the record to that ACK. The backoff
   ladder resets only after a socket stayed open long enough (`isStableOpen`, 5 s), so an
   accept-then-close proxy cannot turn into a redial storm, and a dial that reports both `error`
   and `closed` counts as one step.
@@ -164,7 +171,14 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   instead of claiming the turn is unconfirmed. The pending prompt is `{ id, text }` and is
   consumed only by its own chat.
 - Frames that arrive while the history snapshot is rebuilt are buffered and applied in order
-  afterwards; the buffer is reset at snapshot time. The reducer tracks
+  afterwards; the buffer is reset at snapshot time. A running turn is rebuilt by
+  `resumeTurn`: Hermes stores the turn's user row at submit and each finished assistant row as
+  it goes, while `inflight.assistant` accumulates every delta since the turn began, so the
+  stored prompt is not added again and stored segments after it are cut from the snapshot text.
+  A buffered `tool.start` for a call the turn already stored, or a `message.complete` whose
+  text the stored final row already shows, adds nothing. The part rebuilt from the snapshot is
+  remembered (`resumedPart`): a final text that continues it replaces it and the deltas after
+  it, unless a tool ended that segment first. The reducer tracks
   `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a part's head and a real gap is
   surfaced and kept when the turn ends.
 - `prompt.submit` waits at most 20 s for its ACK. Approval/clarify requests for another session
@@ -193,7 +207,9 @@ not reaching the request no longer apply.
   reconnect/backoff lives there; a reconnect re-attaches the open chat by itself.
 - **History cache + prefetch** (`app/composables/useHistoryCache.ts`): one page per session,
   most recent 12. A cached page paints immediately when a chat opens; `pointerdown`/`focus`
-  on a session row warms the page and its route chunk before the click lands.
+  on a session row warms the page and its route chunk before the click lands. Attaching
+  always refetches after `session.resume` (a prefetched page may predate a finished turn);
+  a slower, older response never replaces a newer cached page.
 - **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
   pending approvals/questions.
 - **Session list**: REST `GET /api/sessions` through `server/utils/session-list.ts`, using the
@@ -221,6 +237,13 @@ not reaching the request no longer apply.
 
 ### Image previews
 
+- `MarkdownImage.vue` replaces rendered Markdown/`MEDIA:` images that fail to load with
+  an accessible filename + “Image unavailable” card. Composer thumbnails that cannot be
+  decoded use the same image-off icon while retaining their attachment name and remove
+  action. Working images are unchanged; no remote image permissions were loosened.
+  Run `MEDIA_TEST_URL=http://127.0.0.1:3310 node tests/media-fallback.browser.mjs`
+  against a running app for the reply fallback, mobile width and broken/working composer
+  thumbnails. The fixture uses mock mode and never sends files to the gateway.
 - Assistant `MEDIA:<path>` lines: a Comark `post` AST plugin (`shared/media.ts`, registered with
   `security`, the prop filter and Shiki in `app/components/chat/Comark.ts`) turns a standalone
   local raster line into an `img` node for `/api/media?path=…`. It builds the node directly, so
@@ -273,32 +296,51 @@ not reaching the request no longer apply.
   row id. It returns `nextOffset` (`offset + 100`) or `null` on a short page, plus `latestId`
   to exclude post-open turns if newer rows shift offsets. The old full-history loop over the
   endpoint's 500-row clamp is gone.
-- The client opens the newest page; older pages load as endless scroll — an
-  `IntersectionObserver` sentinel 1200px above the top, re-armed after each page so a short
-  page keeps loading. There is no button; a failed page shows "Could not load older messages
+- The client opens the newest page; reaching the actual top requests one older page.
+  `HistoryEdge` disarms until the reader leaves the top, so completing a request or
+  changing readiness never drains the rest of the history automatically. Short or
+  hidden-only pages can be advanced with the "Load older messages" button, which also
+  makes unloaded history explicit; a failed page shows "Could not load older messages
   — retry" in its place. An older page folds the orphan result at its newer neighbour's head
   back into its own tool call (`prependPage`).
-- The transcript is a `flex-col-reverse` viewport (`useTranscriptScroll`), not `UChatMessages`:
-  the browser keeps it on the bottom while it streams and keeps the reading position while
-  older rows prepend, with no `scrollTop` writes, so iOS momentum scrolling survives
-  endless loading. Only two cases write, and only above the live edge: a streaming turn keeps
-  the topmost visible block in place, and opening/closing a `<details>` keeps its summary in
-  place. Late-rendering history (markdown, images) is left to the layout. Merged turns and
-  their parts carry keys that survive both prepending and streaming (`turn-before-<user id>`,
-  `<row id>:<part index>`), so loading never remounts what is on screen. A "Working…" row
-  stands in while a turn runs with nothing visibly live.
+- `ChatTranscript` is a normal-flow list. `MeasuredRow` renders every newly fetched row
+  first, records its real height, then replaces settled offscreen content with an equal-height
+  spacer. There are no text-height guesses, synthetic total size or absolute row positions.
+  Restored Markdown reserves its cached height until ready; pending images, live output and
+  focused content stay mounted; a lazy image never loaded does not block parking. Rows
+  re-render when their content (compared by value, so a history reload re-renders nothing),
+  expansion or the width changes. One shared `IntersectionObserver` (`NearObserver`, 800px
+  margin) tells rows when they come near.
+  Source text parts and individual expanded activities are separate rows, never one huge turn.
+  The browser handles native scroll anchoring, except while an older page lands: browsers
+  don't anchor at `scrollTop` 0 (iOS Safari never does), so `ChatTranscript` keeps the first
+  visible text/activity row at its offset, with native anchoring off, for a fixed 2 s
+  (late Markdown included). Group headers and the history row never carry the position: a
+  page cut inside a long tool turn joins that turn's group row and lands under it. A prepend
+  is detected by the first source part, not the first row. A turn streaming below doesn't
+  move the held row, and reader scrolling picks a new row instead of ending the hold.
+  JavaScript follows content growth only while the viewport is at the bottom; only scrolling
+  away stops it, not a click or wheel that moves nothing.
+  Expansion state is kept outside rows, so unmounting content doesn't collapse its state.
+  The old reversed layout and custom DOM-anchor correction are removed. A new page must render
+  once before it can shed offscreen DOM.
+  `SCROLL_TEST_URL=http://127.0.0.1:3310 node tests/transcript-scroll.browser.mjs` checks measured
+  spacers, prepending (also into the first turn and while a turn streams), following after
+  input at the live edge and restored expansion using a 200-turn mock transcript.
+  A "Working…" row stands in while a turn runs with nothing visibly live.
 - Presentation: the workspace is a charcoal surface (`#111`) with a darker sidebar and a
   centred 60rem chat lane. Stored assistant/tool segments with the same role are merged into
   one turn for display (`shared/chat-presentation.ts`) without touching the underlying
-  messages, so history and the live reducer stay unchanged. Each turn renders as one
-  collapsed `<details>` chain — "Thinking…", "Using <tool>…" while working, otherwise
-  "Used N tools" with distinct tool names and `failed`/`stopped`/`unavailable` counts — above a
-  rounded bubble; user turns sit right, assistant turns left. Native `<details>`/`<summary>`
-  gives keyboard and screen-reader support without extra state. The composer shares the lane
+  messages, so history and the live reducer stay unchanged. Each turn has an expandable
+  activity summary — "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
+  distinct tool names and `failed`/`stopped`/`unavailable` counts. Expanded tool/thought rows
+  default to one-line previews; native `<details>` opens their full input/result or text.
+  Source text parts render in rounded bubbles; user turns sit right, assistant turns left.
+  The composer shares the lane
   with a rounded field, and the new-chat page centres its composer under the prompt.
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
-- `pnpm test` runs 77 Node built-in tests in twelve files: history mapping/pagination
+- `pnpm test` runs 102 Node built-in tests in fourteen files: history mapping/pagination
   (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
   (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
@@ -311,7 +353,8 @@ not reaching the request no longer apply.
   sidebar DB-filter/dedupe contract (`tests/session-list.test.ts`, 4 tests), and the image
   preview parser and proxy — marker conversion (CRLF, parentheses, spaces, quoted paths, hard
   breaks), code/non-image refusal, data-URL validation, oversized-response cancellation and
-  bounded reads with a 429 (`tests/media.test.ts`, 10 tests). Seven tests drive the real
+  bounded reads with a 429 (`tests/media.test.ts`, 10 tests), unconfirmed-send records and
+  their confirmation rules (`tests/pending-prompt.test.ts`). Seven tests drive the real
   `useComposerCommands` composable over a stubbed transport: retained-but-disabled rows during
   a same-token refresh, refusal of stale acceptance/movement, selection preservation, closing
   during a refresh, kind changes, an empty refresh not reissuing the request, an older
@@ -356,7 +399,7 @@ logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
    stopped execution. Verified: `sleep 40` cut short.
 2. **Unconfirmed submits are never retried.** After a lost acknowledgement the prompt may have
    run, so the composer keeps the text in `sessionStorage` and the page says the outcome is
-   unknown. No `submission_id` is sent, because the deployed 0.22.5 rejects it as extra input.
+   unknown until history or the running turn shows it. No `submission_id` is sent, because the deployed 0.22.5 rejects it as extra input.
 3. **Replay cannot double-apply deltas.** `message.delta` carries `turn_id`/`segment`/`offset`;
    the reducer appends only the unseen suffix of a segment, and a gap is surfaced instead of
    silently dropping text.
@@ -386,8 +429,9 @@ partial list (history has its own retry), the sw no longer precaches `/`.
 - A page boundary can split a tool call from its result: the result is then rendered as its own
   row and the call row stays `unavailable` (a result row whose `tool_call_id` has no matching
   call row on the same page). Worth revisiting if it bites.
-- Long transcripts are not virtualized: every loaded 100-row page stays in the DOM. The
-  `content-visibility: auto` idea from the Rendering decision is not implemented.
+- Loaded history is never dropped: offscreen rows become measured spacers (`MeasuredRow`),
+  but every loaded page keeps its rows. The `content-visibility: auto` idea from the
+  Rendering decision is not implemented.
 - A cold attach rebuilds the agent (about 10 s here); the composer stays disabled with a
   "Connecting to gateway…" banner until `session.resume` returns.
 

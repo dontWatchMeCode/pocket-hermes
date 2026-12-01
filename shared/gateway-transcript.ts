@@ -1,5 +1,6 @@
 import type { GatewayEvent } from '../third_party/hermes/gateway-events.ts'
-import { toolFailed, type ChatMessage, type ChatStatus, type ToolActivity } from './chat.ts'
+import { isStoredId, toolFailed, type ChatMessage, type ChatStatus, type ToolActivity } from './chat.ts'
+import { randomId } from './ids.ts'
 
 export interface TranscriptState {
   messages: ChatMessage[]
@@ -13,10 +14,12 @@ export interface TranscriptState {
   /** Gateway offset the current chunk starts at; offsets are compared relative to it. */
   segmentBase: number
   sealed: boolean
+  /** Index of the live part rebuilt from a resume snapshot, which the final text supersedes. */
+  resumedPart: number | null
 }
 
 export function transcriptState(messages: ChatMessage[] = []): TranscriptState {
-  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, segmentStart: 0, segmentBase: 0, sealed: false }
+  return { messages, status: 'ready', activeId: null, error: '', sequence: 0, segment: 0, segmentStart: 0, segmentBase: 0, sealed: false, resumedPart: null }
 }
 
 /** Presentation reducer; request correlation, heartbeat and replay belong to Desktop's client. */
@@ -35,6 +38,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       next.segment = 0
       next.segmentStart = 0
       next.segmentBase = 0
+      next.resumedPart = null
       return message
     }
     // Give the touched message a fresh parts array, leaving the rest referentially stable.
@@ -121,6 +125,15 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         next.status = 'streaming'
         break
       }
+      // A start buffered while history loaded can name a call this turn already stored. Ids
+      // repeat across turns, so only stored rows after the turn's prompt count.
+      if (event.type === 'tool.start' && next.messages
+        .slice(next.messages.findLastIndex(message => message.role === 'user') + 1)
+        .some(message => isStoredId(message.id)
+          && message.parts.some(part => part.type === 'data-tool' && part.data.callId === callId))) {
+        next.status = 'streaming'
+        break
+      }
       const message = assistant()
       const index = message.parts.findLastIndex(part => part.type === 'data-tool' && part.data.callId === callId && part.data.state === 'running')
       const previous = index < 0 ? undefined : message.parts[index]
@@ -148,11 +161,14 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     case 'message.complete': {
       // Final text is authoritative for the final segment, not earlier commentary. A complete
       // with no text for a turn this client never saw start must not open an empty bubble.
-      if (typeof payload.text === 'string' && payload.text) {
+      if (typeof payload.text === 'string' && payload.text && !finalStored(next, payload.text)) {
         const message = assistant()
         const last = message.parts.at(-1)
-        if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = { type: 'text', text: payload.text, state: 'done' }
-        else message.parts.push({ type: 'text', text: payload.text, state: 'done' })
+        const final = { type: 'text' as const, text: payload.text, state: 'done' as const }
+        const resumed = resumedFrom(message, next.resumedPart, payload.text)
+        if (resumed !== null) message.parts.splice(resumed, Infinity, final)
+        else if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = final
+        else message.parts.push(final)
       }
       closeOpenParts(next, payload.status === 'interrupted' ? 'interrupted' : 'unavailable')
       next.status = payload.status === 'error' ? 'error' : 'ready'
@@ -185,6 +201,29 @@ export function closeOpenParts(state: TranscriptState, toolState: 'interrupted' 
   })
 }
 
+/**
+ * A turn that ended while its history loaded: the stored final row already shows the text
+ * this client never streamed.
+ */
+function finalStored(state: TranscriptState, text: string) {
+  const live = state.messages.find(message => message.id === state.activeId)
+  if (live?.parts.some(part => part.type === 'text')) return false
+  const start = state.messages.findLastIndex(message => message.role === 'user') + 1
+  return state.messages.slice(start).some(message => isStoredId(message.id) && message.role === 'assistant'
+    && message.parts.some(part => part.type === 'text' && part.text.trim() === text.trim()))
+}
+
+/**
+ * The resumed part and the deltas after it are one segment the final text repeats in full:
+ * where that segment starts, or null when the final text is not its continuation.
+ */
+function resumedFrom(message: ChatMessage, index: number | null, text: string) {
+  const parts = index === null ? [] : message.parts.slice(index)
+  const head = parts[0]
+  if (head?.type !== 'text' || !parts.every(part => part.type === 'text')) return null
+  return text.trimStart().startsWith(head.text.trim()) ? index : null
+}
+
 function completeStoredCall(state: TranscriptState, callId: string, payload: Record<string, unknown>): boolean {
   if (state.messages.find(message => message.id === state.activeId)?.parts.some(part => part.type === 'data-tool' && part.data.callId === callId && part.data.state === 'running')) return false
   for (let index = state.messages.length - 1; index >= 0; index--) {
@@ -200,6 +239,43 @@ function completeStoredCall(state: TranscriptState, callId: string, payload: Rec
     return true
   }
   return false
+}
+
+function messageText(message: ChatMessage) {
+  return message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim()
+}
+
+/**
+ * Rebuild a running turn from the resume snapshot on top of stored history. Hermes writes the
+ * turn's user row at submit and each finished assistant row as it goes, while the snapshot's
+ * `assistant` accumulates every delta since the turn began: only what history lacks is added.
+ */
+export function resumeTurn(state: TranscriptState, sessionId: string, inflight?: { user?: string, assistant?: string } | null): TranscriptState {
+  let messages = reopenRunningCalls(state.messages)
+  const user = inflight?.user?.trim()
+  const last = messages.findLastIndex(message => message.role === 'user')
+  let rest = inflight?.assistant ?? ''
+  if (user && (last < 0 || messageText(messages[last]!) !== user)) {
+    messages = [...messages, { id: `live-${randomId()}`, role: 'user', parts: [{ type: 'text', text: user }] }]
+  } else if (last >= 0) {
+    // Stored segments appear in the snapshot in order; drop each with what precedes it.
+    for (const message of messages.slice(last + 1)) {
+      for (const part of message.parts) {
+        const text = part.type === 'text' ? part.text.trim() : ''
+        const at = text ? rest.indexOf(text) : -1
+        if (at >= 0) rest = rest.slice(at + text.length)
+      }
+    }
+  }
+  let next = applyGatewayEvent({ ...state, messages }, { type: 'message.start', session_id: sessionId })
+  if (rest.trim()) {
+    next = applyGatewayEvent(next, { type: 'message.delta', session_id: sessionId, payload: { text: rest.trimStart() } })
+    // The snapshot is a whole segment; seal it so the next delta starts its own part
+    // instead of being measured against text it never carried.
+    const live = next.messages.find(message => message.id === next.activeId)
+    next = { ...next, sealed: true, resumedPart: live ? live.parts.length - 1 : null }
+  }
+  return next
 }
 
 /** A resumed running turn: its stored calls without a result are still running, not lost. */

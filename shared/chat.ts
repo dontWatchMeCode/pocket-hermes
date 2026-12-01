@@ -52,6 +52,11 @@ export function prependPage(older: ChatMessage[], current: ChatMessage[], bounda
   return [...fresh, ...rest]
 }
 
+/** Stored rows have numeric ids; live rows (`local-`, `live-`, mock ids) do not. */
+export function isStoredId(id: string) {
+  return /^\d+$/.test(id)
+}
+
 export function toolFailed(value: unknown): boolean {
   if (typeof value === 'string') {
     try {

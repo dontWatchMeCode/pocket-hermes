@@ -20,6 +20,10 @@ const markdown = [
   '| answer | 42 |',
   '> quoted line',
   '',
+  'A missing image falls back to a card:',
+  '',
+  '![test-image.jpg](/mock-missing/test-image.jpg)',
+  '',
   'Trailing paragraph so the block spacing is visible.'
 ].join('\n')
 
@@ -97,24 +101,42 @@ export function mockRunning(): ChatMessage[] {
   return [...mockMessages(), ...mockRunningTurn()]
 }
 
-/** Many turns, to judge scroll, sticky composer overlap and the "Load older" rhythm. */
-export function mockLongTranscript(): ChatMessage[] {
-  const turns: ChatMessage[] = []
-  for (let index = 0; index < 14; index++) {
+/** Assistant-only rows, like a history page cut inside one long tool turn. */
+export function mockTurnSegment(prefix: string, count = 40): ChatMessage[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${index}`,
+    role: 'assistant',
+    parts: [
+      {
+        type: 'data-tool',
+        data: { callId: `${prefix}-tool-${index}`, name: 'read_file', label: 'read_file', state: 'completed', input: { path: `src/step-${index}.ts` }, output: 'ok' }
+      },
+      { type: 'text', text: `Step ${index + 1}: read the next file before deciding.`, state: 'done' }
+    ]
+  }))
+}
+
+/**
+ * Many turns, to judge scroll, sticky composer overlap and the "Load older" rhythm. It opens
+ * mid-turn, as a real history page does, so older segments join its first turn.
+ */
+export function mockLongTranscript(prefix = 'mock-long'): ChatMessage[] {
+  const turns: ChatMessage[] = mockTurnSegment(`${prefix}-lead`, 1)
+  for (let index = 0; index < 200; index++) {
     turns.push({
-      id: `mock-long-user-${index}`,
+      id: `${prefix}-user-${index}`,
       role: 'user',
       parts: [{ type: 'text', text: `Check ${index + 1}: how does a longer prompt wrap on a narrow phone at this width?` }]
     })
     turns.push({
-      id: `mock-long-assistant-${index}`,
+      id: `${prefix}-assistant-${index}`,
       role: 'assistant',
       parts: [
         { type: 'reasoning', text: `Thinking about check ${index + 1}.`, state: 'done' },
         {
           type: 'data-tool',
           data: {
-            callId: `mock-long-tool-${index}`,
+            callId: `${prefix}-tool-${index}`,
             name: 'search_files',
             label: 'search_files',
             state: 'completed',

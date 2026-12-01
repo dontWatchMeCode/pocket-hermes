@@ -6,7 +6,8 @@ import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { conversationMessages } from '~~/shared/chat-presentation'
-import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn } from '~/utils/mock-chat'
+import { randomId } from '~~/shared/ids'
+import { mockApproval, mockLongTranscript, mockMessages, mockQuestion, mockRunningTurn, mockTurnSegment } from '~/utils/mock-chat'
 import { setSessionActivity } from '~/composables/useActiveSessions'
 import { useComposerCommands } from '~/composables/useComposerCommands'
 import { gatewayRequest } from '~/composables/useGatewayConnection'
@@ -38,15 +39,12 @@ async function dropAttachment(id: string) {
   if (!(await detachAttachment(item))) return
   removeAttachment(id)
 }
-const viewport = ref<HTMLElement>()
-const transcript = ref<HTMLElement>()
-const sentinel = ref<HTMLElement>()
+const transcript = useTemplateRef<{ toBottom: () => Promise<void> }>('transcript')
 const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { prepend, rearm, toBottom } = useTranscriptScroll({ viewport, content: transcript, sentinel, live: () => busy.value, onTop: () => void loadOlder() })
-const { messages, status, error, historyPending, historyError, page: data, attached, ready, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 
 const {
   open: suggestionsOpen,
@@ -200,6 +198,19 @@ const mockActions = computed(() => [
     run: toggleLongTranscript
   },
   {
+    id: 'older',
+    icon: 'i-lucide-rows-3',
+    label: 'Prepend older history',
+    active: false,
+    toggle: false,
+    run: () => {
+      mockState.value = {
+        ...mockState.value,
+        messages: [...mockTurnSegment(`mock-older-${randomId()}`), ...mockState.value.messages]
+      }
+    }
+  },
+  {
     id: 'empty',
     icon: 'i-lucide-square-dashed',
     label: 'Empty conversation',
@@ -274,6 +285,16 @@ watch(data, (page) => {
 }, { immediate: true })
 
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
+const canLoadOlder = computed(() => !mock.value && nextOffset.value !== null
+  && !loadingOlder.value && !olderError.value && !initialising.value)
+function toBottom() {
+  return transcript.value?.toBottom()
+}
+/** The text is in the draft now, so the record has nothing left to protect. */
+function copyPending() {
+  input.value = uncertainPrompt.value
+  dismissPending()
+}
 // The turn is running but nothing on screen is visibly live (sent, between tools…).
 const thinking = computed(() => {
   if (!busy.value) return false
@@ -292,23 +313,19 @@ const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.
  * transcript already shows under a local id.
  */
 async function loadOlder() {
-  if (mock.value || nextOffset.value === null || loadingOlder.value || olderError.value || initialising.value) return
+  if (!canLoadOlder.value) return
   loadingOlder.value = true
   try {
     const page = await $fetch<HistoryPage>(`/api/sessions/${id}/messages`, {
       query: { offset: nextOffset.value }
     })
-    prepend(() => {
-      messages.value = prependPage(page.messages, messages.value, historyBoundary)
-    })
+    messages.value = prependPage(page.messages, messages.value, historyBoundary)
     nextOffset.value = page.nextOffset
   } catch {
     olderError.value = true
   } finally {
     loadingOlder.value = false
   }
-  await nextTick()
-  rearm()
 }
 
 function retryOlder() {
@@ -513,56 +530,26 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="relative flex min-h-0 flex-1 flex-col">
-      <!-- Reversed so the browser itself keeps the transcript on its live edge: streaming and
-           prepending older pages never write scrollTop. `mb-auto` tops a short transcript. -->
-      <div
-        ref="viewport"
-        class="chat-viewport flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain transition-opacity [overflow-anchor:none]"
+      <ChatTranscript
+        v-if="hasContent || (!mock && nextOffset !== null)"
+        ref="transcript"
+        :messages="displayMessages"
+        :has-older="!mock && nextOffset !== null"
+        :can-load-older="canLoadOlder"
+        :loading-older="loadingOlder"
+        :older-error="olderError"
+        :thinking="thinking"
+        class="transition-opacity"
         :class="stale ? 'opacity-40' : ''"
+        @load-older="loadOlder"
+        @retry-older="retryOlder"
+      />
+      <div
+        v-else
+        class="chat-viewport min-h-0 flex-1 overflow-y-auto"
       >
-        <div ref="transcript" class="chat-lane mb-auto px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
-          <div ref="sentinel" aria-hidden="true" />
-          <div v-if="loadingOlder || olderError" class="flex justify-center pb-4 text-sm text-neutral-500" aria-live="polite">
-            <span v-if="loadingOlder" class="flex items-center gap-2">
-              <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
-              Loading older messages…
-            </span>
-            <button
-              v-else
-              type="button"
-              class="underline"
-              @click="retryOlder"
-            >
-              Could not load older messages — retry
-            </button>
-          </div>
-
-          <Suspense v-if="hasContent">
-            <div class="flex flex-col gap-5 pb-6">
-              <article
-                v-for="message in displayMessages"
-                :key="message.id"
-                data-message
-                class="flex min-w-0"
-                :class="message.role === 'user' ? 'justify-end' : ''"
-              >
-                <div :class="message.role === 'user' ? 'max-w-[88%] sm:max-w-[78%]' : 'w-full min-w-0'">
-                  <ChatMessageContent :message="message" />
-                </div>
-              </article>
-              <div
-                v-if="thinking"
-                data-message
-                class="flex items-center gap-2 px-1 text-sm text-(--chat-muted)"
-                role="status"
-              >
-                <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
-                Working…
-              </div>
-            </div>
-          </Suspense>
-
-          <div v-else-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
+        <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
+          <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             Could not load this conversation — the gateway did not answer.
             <button type="button" class="underline" @click="retry">
               Retry
@@ -655,9 +642,17 @@ onBeforeUnmount(() => {
           v-if="uncertainPrompt"
           type="button"
           class="underline"
-          @click="input = uncertainPrompt"
+          @click="copyPending"
         >
           Copy to draft
+        </button>
+        <button
+          type="button"
+          class="ml-2 underline"
+          aria-label="Dismiss the unconfirmed submission notice"
+          @click="dismissPending"
+        >
+          Dismiss
         </button>
       </p>
     </div>

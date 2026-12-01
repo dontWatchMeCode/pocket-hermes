@@ -20,9 +20,11 @@ import toml from '@shikijs/langs/toml'
 import graphql from '@shikijs/langs/graphql'
 import { markdownPropFilter, markdownSecurityOptions } from '~~/shared/markdown-security'
 import { mediaImagePlugin } from '~~/shared/media'
+import MarkdownImage from './MarkdownImage.vue'
 
 export default defineMarkdownComponent({
   name: 'ChatComark',
+  components: { img: MarkdownImage },
   plugins: [
     // Assistant text is model output and may echo injected tool results, so raw HTML is
     // filtered: no active tags, no event handlers, no javascript: or data: URLs.

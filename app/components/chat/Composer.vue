@@ -33,10 +33,15 @@ const emit = defineEmits<{
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const suggestionList = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+// Previews the browser cannot decode (e.g. HEIC) fall back to an icon.
+const brokenPreviews = reactive(new Set<string>())
 const dragging = ref(false)
 let dragDepth = 0
 const busy = computed(() => ['submitted', 'streaming'].includes(props.status))
 const chips = computed(() => props.attachments ?? [])
+watch(() => chips.value.map(item => item.id), (ids) => {
+  for (const id of brokenPreviews) if (!ids.includes(id)) brokenPreviews.delete(id)
+})
 const locked = computed(() => !!props.disabled || !!props.sending)
 const canAddFiles = computed(() => !!props.canAttach && !locked.value)
 const commandLine = computed(() => !!parseSlashCommand(modelValue.value))
@@ -232,12 +237,18 @@ onBeforeUnmount(() => {
           class="flex max-w-full items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg) py-1 pl-1 pr-2"
         >
           <img
-            v-if="item.kind === 'image' && item.previewUrl"
+            v-if="item.kind === 'image' && item.previewUrl && !brokenPreviews.has(item.id)"
             :src="item.previewUrl"
             :alt="item.name"
             class="size-8 rounded-lg object-cover"
+            @error="brokenPreviews.add(item.id)"
           >
-          <UIcon v-else name="i-lucide-file-text" class="mx-1 size-4 shrink-0 text-neutral-400" />
+          <UIcon
+            v-else
+            :name="item.kind === 'image' ? 'i-lucide-image-off' : 'i-lucide-file-text'"
+            mode="svg"
+            class="mx-1 size-4 shrink-0 text-neutral-400"
+          />
           <div class="min-w-0">
             <p class="max-w-[10rem] truncate text-xs text-neutral-200" :title="item.name">
               {{ item.name }}

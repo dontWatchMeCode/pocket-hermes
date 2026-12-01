@@ -3,14 +3,13 @@ import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
-import { applyGatewayEvent, closeOpenParts, reopenRunningCalls, transcriptState } from '~~/shared/gateway-transcript'
-import type { ChatMessage, HistoryPage } from '~~/shared/chat'
+import { applyGatewayEvent, closeOpenParts, resumeTurn, transcriptState } from '~~/shared/gateway-transcript'
+import { isStoredId, type ChatMessage, type HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
+import { latestStoredId, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory } from './useHistoryCache'
 import { setSessionActivity } from './useActiveSessions'
-
-const FRESH_MS = 10_000
 
 /** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
 class AttachmentRefusedError extends Error {}
@@ -63,29 +62,25 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let unsubscribe = () => {}
   const pendingKey = `hermes-pending-${id}`
 
-  /** The unconfirmed-turn record: text for the banner, plus whether files were staged. */
-  function pendingRecord(raw: string | null): { text: string, attached: boolean } {
-    if (!raw) return { text: '', attached: false }
-    try {
-      const value = JSON.parse(raw) as { text?: unknown, attached?: unknown }
-      if (value && typeof value === 'object' && typeof value.text === 'string') {
-        return { text: value.text, attached: value.attached === true }
-      }
-    } catch {
-      // Older records were the plain prompt text.
-    }
-    return { text: raw, attached: false }
+  /** Raise the banner for a turn nothing has confirmed; `confirmed` clears it. */
+  function showPending(record: PendingPrompt | null, confirmed = false) {
+    uncertainPrompt.value = record && !confirmed ? record.text : ''
+    // A file-only turn has no text to copy, but its outcome still matters.
+    uncertain.value = Boolean(record && !confirmed && !record.text && record.attached)
   }
 
-  let firstLoad = true
+  /** The turn was acknowledged, or the reader took the text: nothing is left to offer. */
+  function dismissPending() {
+    sessionStorage.removeItem(pendingKey)
+    showPending(null)
+  }
+
   async function loadHistory() {
     try {
-      // A page prefetched on hover a moment ago is current; a reattach always refetches.
-      const result = await fetchHistory(id, firstLoad ? FRESH_MS : 0)
-      firstLoad = false
+      const result = await fetchHistory(id)
       if (disposed) return
       const boundary = result.messages.length ? Math.min(...result.messages.map(message => Number(message.id))) : Infinity
-      const older = messages.value.filter(message => Number.isFinite(Number(message.id)) && Number(message.id) < boundary)
+      const older = messages.value.filter(message => isStoredId(message.id) && Number(message.id) < boundary)
       state.value = transcriptState([...older, ...result.messages])
       page.value = result
       historyError.value = undefined
@@ -154,40 +149,24 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (stale()) return
       await history
       if (stale()) return
-      const inflight = snapshot.inflight
-      if (snapshot.running || inflight?.streaming) {
-        // History already holds this turn's calls; a call without a result is still running.
-        messages.value = reopenRunningCalls(messages.value)
-        const last = messages.value.at(-1)
-        const lastText = last?.parts.find(part => part.type === 'text')
-        const alreadyStored = last?.role === 'user' && lastText?.type === 'text' && lastText.text === inflight?.user
-        if (inflight?.user && !alreadyStored) {
-          messages.value = [...messages.value, { id: `live-${randomId()}`, role: 'user', parts: [{ type: 'text', text: inflight.user }] }]
-        }
-        state.value = applyGatewayEvent(state.value, { type: 'message.start', session_id: runtimeId })
-        if (inflight?.assistant) {
-          state.value = applyGatewayEvent(state.value, { type: 'message.delta', session_id: runtimeId, payload: { text: inflight.assistant } })
-          // The snapshot is a whole segment; seal it so the next delta starts its own part
-          // instead of being measured against text it never carried.
-          state.value = { ...state.value, sealed: true }
-        }
-      }
+      if (snapshot.running || snapshot.inflight?.streaming) state.value = resumeTurn(state.value, runtimeId, snapshot.inflight)
       hydrating.value = false
       flushBuffer()
-      const recovery = pendingRecord(sessionStorage.getItem(pendingKey))
-      // A turn that is not running is settled only if history shows it; a prompt that never
-      // reached the gateway must stay offered for copying, not vanish.
-      const stored = !recovery.text || messages.value.some(message => message.role === 'user'
-        && message.parts.some(part => part.type === 'text' && part.text.trim() === recovery.text))
-      uncertainPrompt.value = snapshot.running || !stored ? recovery.text : ''
-      // A file-only turn has no text to show, but it still may be running.
-      uncertain.value = Boolean(snapshot.running) && !recovery.text && recovery.attached
-      if (!snapshot.running) sessionStorage.removeItem(pendingKey)
+      // A send still waiting for its ACK settles itself; judging it now would race the ACK.
+      if (sending.value) return
+      // A prompt the gateway does not show must stay offered for copying, not vanish: the
+      // record survives reloads until a later send succeeds or the reader copies or dismisses it.
+      const recovery = parsePendingPrompt(sessionStorage.getItem(pendingKey))
+      const confirmed = !recovery || pendingConfirmed(recovery, messages.value, [snapshot.inflight?.user, snapshot.queued?.user])
+      showPending(recovery, confirmed)
+      if (confirmed) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
       if (stale()) return
       hydrating.value = false
       attached.value = false
       flushBuffer()
+      // Nothing could be checked: keep offering the unconfirmed prompt.
+      showPending(parsePendingPrompt(sessionStorage.getItem(pendingKey)))
       error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
       // Never leave the "Loading conversation…" overlay up when the attach failed. An empty
       // page has nothing to protect, so the history panel can carry the error there too.
@@ -288,9 +267,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function start() {
     if (started) return
     started = true
-    const recovery = pendingRecord(sessionStorage.getItem(pendingKey))
-    uncertainPrompt.value = recovery.text
-    uncertain.value = !recovery.text && recovery.attached
+    // An unconfirmed prompt from before a reload is judged once attach can check it.
     unsubscribe = subscribeGateway({ onState, onRequest, onEvent })
     // A cached transcript paints before the socket is ready; attach follows immediately.
     void attach()
@@ -419,7 +396,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (!prompt) throw new Error(`${attachments[0]?.name ?? 'That file'} produced no reference to send.`)
       ensureLive()
       localId = randomId()
-      sessionStorage.setItem(pendingKey, JSON.stringify({ text: visible, attached: attachments.length > 0 }))
+      const record: PendingPrompt = { text: visible, prompt, attached: attachments.length > 0, after: latestStoredId(messages.value) }
+      sessionStorage.setItem(pendingKey, JSON.stringify(record))
       uncertainPrompt.value = ''
       error.value = undefined
       state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
@@ -432,6 +410,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // A live-but-silent socket must surface as "unconfirmed", not wedge the composer, so
       // this waits for the ACK with a bound. It is never retried automatically.
       await gatewayRequest('prompt.submit', { session_id: runtimeId, text: prompt }, 20_000)
+      dismissPending()
       return true
     } catch (cause) {
       error.value = new Error(cause instanceof Error ? cause.message : 'The message could not be sent')
@@ -545,5 +524,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, ready, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

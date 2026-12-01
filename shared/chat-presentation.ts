@@ -1,4 +1,4 @@
-import type { ChatMessage } from './chat.ts'
+import type { ChatMessage, ToolActivity } from './chat.ts'
 
 type Part = ChatMessage['parts'][number]
 export type ActivityPart = Extract<Part, { type: 'reasoning' | 'data-tool' }>
@@ -9,6 +9,33 @@ export function isActivityPart(part: Part): part is ActivityPart {
 
 /** A transcript row as drawn: `keys[i]` names `parts[i]` by the stored row it came from. */
 export type DisplayMessage = ChatMessage & { keys: string[] }
+export type ActivityEntry = { part: ActivityPart, key: string }
+type TextPart = Extract<Part, { type: 'text' }>
+export type TranscriptRow
+  = | { id: string, type: 'group', entries: ActivityEntry[], open: boolean }
+    | { id: string, type: 'activity', part: ActivityPart }
+    | { id: string, type: 'text', role: ChatMessage['role'], part: TextPart }
+
+/** One row per source part, not per merged turn (one turn can contain hundreds of calls). */
+export function transcriptRows(messages: DisplayMessage[], openGroups: ReadonlySet<string>): TranscriptRow[] {
+  const rows: TranscriptRow[] = []
+  for (const message of messages) {
+    const entries = message.parts.flatMap((part, index) => isActivityPart(part)
+      ? [{ part, key: message.keys[index]! }]
+      : [])
+    if (message.role === 'assistant' && entries.length) {
+      // Remember the group's members, not its header id: adding older pages or a new
+      // user message can rename the merged turn, but its source part keys survive.
+      const open = entries.some(entry => openGroups.has(entry.key))
+      rows.push({ id: `group:${message.id}`, type: 'group', entries, open })
+      if (open) rows.push(...entries.map(entry => ({ id: entry.key, type: 'activity' as const, part: entry.part })))
+    }
+    message.parts.forEach((part, index) => {
+      if (part.type === 'text') rows.push({ id: message.keys[index]!, type: 'text', role: message.role, part })
+    })
+  }
+  return rows
+}
 
 /**
  * Stored assistant/tool segments and a live turn share the same presentation. Keys must
@@ -35,25 +62,64 @@ export function conversationMessages(messages: ChatMessage[]): DisplayMessage[] 
   return result
 }
 
+/** `read_file` → `Read file`. */
+export function toolTitle(name: string) {
+  const words = name.replaceAll('_', ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** Collapses text to one line for a collapsed row; CSS truncates it to the width. */
+export function oneLine(text: string) {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+// Argument names that best say what a call did, in order of preference.
+const PREVIEW_KEYS = ['command', 'cmd', 'path', 'file_path', 'url', 'query', 'pattern', 'skill', 'name']
+
+/**
+ * What a collapsed tool row shows after its name: the gateway's own preview while live,
+ * else the most telling argument (history rows only carry the name and raw arguments).
+ */
+export function toolPreview(tool: ToolActivity) {
+  if (tool.label && tool.label !== tool.name) return oneLine(tool.label)
+  let args = tool.input
+  if (typeof args === 'string') {
+    const raw = args
+    try {
+      args = JSON.parse(raw)
+    } catch {
+      return oneLine(raw)
+    }
+  }
+  if (!args || typeof args !== 'object') return ''
+  const record = args as Record<string, unknown>
+  const key = PREVIEW_KEYS.find(key => typeof record[key] === 'string')
+  const value = key ? record[key] : Object.values(record).find(value => typeof value === 'string')
+  return typeof value === 'string' ? oneLine(value) : ''
+}
+
+/** How a call that did not complete reads, on its own row and counted in a summary. */
+export const TOOL_ISSUES: Partial<Record<ToolActivity['state'], string>> = {
+  failed: 'failed',
+  interrupted: 'stopped',
+  unavailable: 'unavailable'
+}
+
 export function activitySummary(parts: ActivityPart[]) {
   const tools = parts.flatMap(part => part.type === 'data-tool' ? [part.data] : [])
   const running = tools.find(tool => tool.state === 'running')
   const thinking = parts.some(part => part.type === 'reasoning' && part.state === 'streaming')
-  const names = [...new Set(tools.map(tool => tool.name.replaceAll('_', ' ')))]
-  const issues = [
-    ['failed', 'failed'],
-    ['interrupted', 'stopped'],
-    ['unavailable', 'unavailable']
-  ].flatMap(([state, label]) => {
+  const names = [...new Set(tools.map(tool => toolTitle(tool.name)))]
+  const issues = Object.entries(TOOL_ISSUES).flatMap(([state, label]) => {
     const count = tools.filter(tool => tool.state === state).length
     return count ? [`${count} ${label}`] : []
   })
   return {
     label: running
-      ? `Using ${running.name.replaceAll('_', ' ')}…`
+      ? `Using ${toolTitle(running.name)}…`
       : thinking
         ? 'Thinking…'
-        : tools.length ? `Used ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}` : 'Thought process',
+        : tools.length ? `Used ${tools.length}` : 'Thought',
     names: names.join(', '),
     issues: issues.join(', '),
     running: !!running || thinking

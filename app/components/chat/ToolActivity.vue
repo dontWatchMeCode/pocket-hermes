@@ -1,30 +1,28 @@
 <script setup lang="ts">
 import { displayValue, type ToolActivity } from '~~/shared/chat'
+import { TOOL_ISSUES, toolPreview, toolTitle } from '~~/shared/chat-presentation'
 
-const props = defineProps<{ tool: ToolActivity }>()
+const props = defineProps<{ tool: ToolActivity, open: boolean }>()
+defineEmits<{ 'update:open': [value: boolean] }>()
 const running = computed(() => props.tool.state === 'running')
-const label = computed(() => {
-  const name = props.tool.name.replaceAll('_', ' ')
-  if (props.tool.state === 'interrupted') return `${name} — stopped`
-  if (props.tool.state === 'unavailable') return `${name} — result unavailable`
-  if (props.tool.state === 'failed') return `${name} — failed`
-  return props.tool.label || name
-})
+const title = computed(() => toolTitle(props.tool.name))
+const preview = computed(() => toolPreview(props.tool))
+const status = computed(() => TOOL_ISSUES[props.tool.state])
 const input = computed(() => displayValue(props.tool.input))
 const output = computed(() => displayValue(props.tool.output))
 </script>
 
 <template>
-  <UChatTool
-    :text="label"
-    :streaming="running"
-    :loading="running"
-    :icon="tool.state === 'failed' ? 'i-lucide-circle-alert' : 'i-lucide-wrench'"
-    :suffix="tool.duration === undefined ? undefined : `${tool.duration.toFixed(1)}s`"
-    chevron="leading"
-    :class="tool.state === 'failed' ? 'text-(--ui-error)' : 'text-neutral-400'"
-  >
-    <div class="space-y-2 pb-3 text-xs">
+  <details :open data-testid="tool-activity" @toggle="$emit('update:open', ($event.target as HTMLDetailsElement).open)">
+    <summary class="activity-row-summary">
+      <UIcon v-if="running" name="i-lucide-loader-circle" class="size-3.5 shrink-0 motion-safe:animate-spin" />
+      <span v-if="running" class="sr-only">Running:</span>
+      <span class="shrink-0 font-medium" :class="tool.state === 'failed' ? 'text-(--ui-error)' : 'text-(--ui-text)'">{{ title }}</span>
+      <span v-if="preview" class="min-w-0 truncate font-mono text-xs">{{ preview }}</span>
+      <span v-if="status" class="shrink-0 text-amber-500">{{ status }}</span>
+      <span v-if="tool.duration !== undefined" class="ml-auto shrink-0 pl-2 tabular-nums">{{ tool.duration.toFixed(1) }}s</span>
+    </summary>
+    <div class="activity-row-body space-y-2 text-xs">
       <template v-if="input">
         <p class="font-medium">
           Input
@@ -41,5 +39,5 @@ const output = computed(() => displayValue(props.tool.output))
         No additional details available.
       </p>
     </div>
-  </UChatTool>
+  </details>
 </template>

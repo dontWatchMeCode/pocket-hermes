@@ -95,5 +95,12 @@ export default defineNuxtConfig({
         braceStyle: '1tbs'
       }
     }
+  },
+
+  icon: {
+    // Error placeholders must render even when an icon request cannot load.
+    clientBundle: {
+      icons: ['lucide:image-off']
+    }
   }
 })
