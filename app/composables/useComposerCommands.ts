@@ -14,7 +14,10 @@ export interface SuggestionRow {
   replaceFrom: number
 }
 
-/** `/` and `@` completions, debounced and keyed to the attached session. */
+/**
+ * `/` and `@` completions, debounced. Keyed to the attached session when there is one; the
+ * start page has none yet and gets the gateway's session-less completions.
+ */
 export function useComposerCommands(sessionId: () => string | undefined, enabled: () => boolean) {
   const open = ref(false)
   const rows = shallowRef<SuggestionRow[]>([])
@@ -41,7 +44,7 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
   }
 
   function refresh(text: string, caret: number) {
-    if (!enabled() || !sessionId()) {
+    if (!enabled()) {
       close()
       return
     }

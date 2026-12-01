@@ -48,7 +48,7 @@ const nextOffset = ref<number | null>(null)
 const loadingOlder = ref(false)
 const olderError = ref(false)
 let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, page: data, attached, ready, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 const historyStatus = computed(() => historyPending.value ? 'pending' : historyError.value ? 'error' : 'success')
 
 const {
@@ -270,7 +270,7 @@ const hasContent = computed(() =>
 
 // One loading state on first open: history fetch and gateway attach run together and both
 // end in the same spinner, instead of stacking two status lines above the composer.
-const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !attached.value))
+const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !ready.value || pending.value.id === id))
 
 watch([historyStatus, data, mounted, initialising], () => {
   if (mock.value) return
@@ -462,7 +462,7 @@ function submit() {
   const text = input.value.trim()
   if (!text && !attachments.value.length) return
   if (readonly.value && !mock.value) return
-  if (!mock.value && !attached.value) return
+  if (!mock.value && !ready.value) return
   const command = mock.value ? null : parseSlashCommand(input.value)
   if (command) {
     if (commandRunning.value && !['stop', 'new', 'clear', 'reset'].includes(command.name)) return
@@ -494,14 +494,15 @@ function submit() {
   })
 }
 
-watch(attached, (ready) => {
+// The draft typed on the start page goes through the normal submit path (slash commands
+// included), but only once the resume snapshot is applied: `attached` alone is too early.
+watch(ready, (value) => {
   const draft = pending.value
-  if (!ready || draft.id !== id || !draft.text) return
+  if (!value || mock.value || draft.id !== id || !draft.text) return
   pending.value = { id: null, text: '' }
-  void sendMessage({ text: draft.text }).then((sent) => {
-    if (!sent) input.value = draft.text
-  })
-})
+  input.value = draft.text
+  submit()
+}, { immediate: true })
 
 onMounted(() => {
   mounted.value = true
@@ -749,7 +750,7 @@ watch(hasContent, (value) => {
       v-model="input"
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
-      :disabled="(readonly && !mock) || (mock ? mockDisconnected : (!attached || historyPending))"
+      :disabled="(readonly && !mock) || (mock ? mockDisconnected : !ready)"
       :sending="!mock && sending"
       :attachments="attachments"
       :can-attach="!readonly || mock"

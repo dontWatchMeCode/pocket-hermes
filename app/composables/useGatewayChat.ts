@@ -44,10 +44,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   // prevents a second send while a large file is still crossing the socket.
   const sending = ref(false)
   const page = shallowRef<HistoryPage | undefined>(seed)
+  // Attached and the resume snapshot applied: the first moment `sendMessage` accepts a turn.
+  const ready = computed(() => attached.value && !hydrating.value)
   let runtimeId: string | undefined
   let disposed = false
   let attaching = false
-  let hydrating = true
+  const hydrating = ref(true)
   let started = false
   let attachGeneration = 0
   let pendingAttach = false
@@ -95,7 +97,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   async function attach() {
     if (disposed || attaching) return
     attaching = true
-    hydrating = true
+    hydrating.value = true
     const generation = ++attachGeneration
     const stale = () => disposed || !started || generation !== attachGeneration
     try {
@@ -143,7 +145,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
           state.value = { ...state.value, sealed: true }
         }
       }
-      hydrating = false
+      hydrating.value = false
       flushBuffer()
       // A turn that is not running cannot have an unconfirmed outcome left over.
       const recovery = pendingRecord(snapshot.running ? sessionStorage.getItem(pendingKey) : null)
@@ -153,7 +155,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (!snapshot.running) sessionStorage.removeItem(pendingKey)
     } catch (cause) {
       if (stale()) return
-      hydrating = false
+      hydrating.value = false
       attached.value = false
       flushBuffer()
       error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
@@ -166,7 +168,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // a generation bump must release the latch or the chat can never attach again.
       attaching = false
       if (generation !== attachGeneration) {
-        hydrating = false
+        hydrating.value = false
         buffered = []
       }
       const queued = pendingAttach
@@ -226,10 +228,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       return
     }
     if (event.type === 'session.replay_gap') {
-      if (!hydrating) invalidateGateway('Conversation snapshot required')
+      if (!hydrating.value) invalidateGateway('Conversation snapshot required')
       return
     }
-    if (hydrating) {
+    if (hydrating.value) {
       // The snapshot below is older than these frames, and the replay ring has already
       // advanced past them; replay them once the rebuild is done instead of dropping them.
       buffered.push(event)
@@ -343,7 +345,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   async function sendMessage({ text, displayText, attachments = [] }: { text: string, displayText?: string, attachments?: ComposerAttachment[] }) {
-    if (!attached.value || !runtimeId || hydrating || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
+    if (!attached.value || !runtimeId || hydrating.value || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
     const transport = text.trim()
     // Expansions (skills) go to the model; the transcript shows the invocation.
     const visible = (displayText ?? text).trim()
@@ -487,5 +489,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, page, attached, ready, model, controls, uncertainPrompt, uncertain, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

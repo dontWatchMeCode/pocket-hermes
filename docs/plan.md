@@ -114,6 +114,8 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   behavior, Shift+Enter inserts a newline, and Esc still closes. When the response lands, the
   selected insertion stays selected if it is still in the results, otherwise the first row is.
   A completion response that lands after a newer query or a dismissal is discarded.
+  The start page completes session-less; its first line (prompt or command) runs on the new
+  chat once the resume snapshot is applied, not merely on attach.
   `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
   else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
   is not a quick/plugin/skill command. `exec`/`plugin` output appears in a dismissible panel

@@ -1,18 +1,47 @@
 <script setup lang="ts">
 import { randomId } from '~~/shared/ids'
+import { parseSlashCommand } from '~~/shared/composer-triggers'
+import { useComposerCommands } from '~/composables/useComposerCommands'
 import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnection'
 import { useReadOnly } from '~/composables/useReadOnly'
 
 const input = ref('')
+const composer = ref<{ setCaret: (position: number) => void } | null>(null)
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const creating = ref(false)
 const readonly = useReadOnly()
 const error = ref('')
 let requestId: string | undefined
 
+// No session exists yet: completions run session-less, and the chat page runs the
+// submitted line (prompt or slash command) once its session is attached.
+const {
+  open: suggestionsOpen,
+  rows: suggestions,
+  index: suggestionIndex,
+  loading: suggestionsLoading,
+  refresh: refreshSuggestions,
+  move: moveSuggestion,
+  accept: acceptSuggestion,
+  close: closeSuggestions
+} = useComposerCommands(() => undefined, () => !readonly.value && !creating.value)
+
+function applySuggestion(position?: number) {
+  const result = acceptSuggestion(input.value, position)
+  if (!result) return
+  input.value = result.text
+  void nextTick(() => composer.value?.setCaret(result.caret))
+}
+
 async function submit() {
   const text = input.value.trim()
   if (!text || creating.value || readonly.value) return
+  closeSuggestions()
+  // Already on a fresh conversation: nothing to create.
+  if (['new', 'clear', 'reset'].includes(parseSlashCommand(text)?.name ?? '')) {
+    input.value = ''
+    return
+  }
   creating.value = true
   error.value = ''
   requestId ??= randomId()
@@ -43,10 +72,20 @@ async function submit() {
       </p>
       <div class="w-full">
         <ChatComposer
+          ref="composer"
           v-model="input"
           :status="creating ? 'submitted' : 'ready'"
           :disabled="creating || readonly"
           :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
+          :suggestions="suggestions"
+          :suggestion-index="suggestionIndex"
+          :suggestions-open="suggestionsOpen"
+          :suggestions-loading="suggestionsLoading"
+          @caret="refreshSuggestions"
+          @suggest-move="moveSuggestion"
+          @suggest-accept="applySuggestion()"
+          @suggest-pick="applySuggestion"
+          @suggest-close="closeSuggestions"
           @submit="submit"
         />
       </div>

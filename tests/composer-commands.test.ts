@@ -64,6 +64,20 @@ for (const prefix of ['/', '@']) {
   })
 }
 
+test('the start page completes without a session', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  requests.length = 0
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const commands = scope.run(() => useComposerCommands(() => undefined, () => true))!
+  commands.refresh('/he', 3)
+  t.mock.timers.tick(120)
+  assert.equal(requests.length, 1)
+  requests[0]!.resolve({ items: [{ text: 'help' }] })
+  await Promise.resolve()
+  assert.equal(commands.open.value, true)
+})
+
 test('closing while retained rows refresh discards the late response', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   requests.length = 0
