@@ -176,6 +176,9 @@ export default defineWebSocketHandler({
       if (!connection.closed && connection.upstream?.readyState === WebSocket.OPEN) {
         if (connection.upstream.bufferedAmount > MAX_BYTES) peer.close(1009, 'Gateway is too slow')
         else connection.upstream.send(JSON.stringify(value))
+      } else if (value.method && (typeof value.id === 'string' || typeof value.id === 'number')) {
+        // Fail the call now instead of letting the client wait out its own timeout.
+        refuse(peer, value.id, 'Gateway connection is not open')
       }
     } finally {
       connection.queued--

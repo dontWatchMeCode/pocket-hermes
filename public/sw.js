@@ -39,8 +39,9 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Content-hashed: safe to cache first.
-  if (url.pathname.startsWith('/_nuxt/') || url.pathname.startsWith('/icon-')) {
+  // Content-hashed: safe to cache first. `/_nuxt/builds/` is the build manifest under a
+  // fixed name; caching it would pin a client to the build it first saw.
+  if ((url.pathname.startsWith('/_nuxt/') && !url.pathname.startsWith('/_nuxt/builds/')) || url.pathname.startsWith('/icon-')) {
     event.respondWith(
       caches.match(request).then((hit) => {
         if (hit) return hit

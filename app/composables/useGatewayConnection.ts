@@ -114,6 +114,9 @@ export async function gatewayRequest<T>(method: string, params: Record<string, u
 export function invalidateGateway(message = 'Reconnect requested') {
   live = false
   openedAt = null
+  // Retire an in-flight handshake too, or the next `ensureGateway()` awaits the doomed dial.
+  openGeneration++
+  opening = undefined
   client?.invalidate(message)
 }
 

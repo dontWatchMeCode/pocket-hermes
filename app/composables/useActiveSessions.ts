@@ -3,6 +3,9 @@ import { mergeActivity, withActivity } from '~~/shared/activity'
 import { gatewayConnected, gatewayReconnecting, gatewayRequest } from './useGatewayConnection'
 
 const POLL_MS = 2500
+// Without a chat page nobody owns the reconnect ladder; the poll may dial, but rarely, or it
+// burns the proxy's connect budget while the gateway is down.
+const DIAL_MS = 30_000
 
 // Status of the session this tab is attached to, written straight from its event stream
 // and dropped again on unmount so it never outlives the page that knew about it.
@@ -23,13 +26,17 @@ export function useActiveSessions() {
   const statuses = computed(() => mergeActivity(polled.value, local.value))
   let timer: ReturnType<typeof setInterval> | undefined
   let refreshing = false
+  let lastDial = -Infinity
 
   async function refresh() {
-    // The socket owner handles dialing and backoff: poll the first time, then stay out of
-    // the way while a reconnect is already scheduled.
+    // The socket owner handles dialing and backoff: stay out of the way while a reconnect
+    // is scheduled, and dial on its own at most every DIAL_MS.
     // The mock transcript promises that nothing leaves the page.
     if (refreshing || route.query.mock === '1') return
-    if (!gatewayConnected() && gatewayReconnecting()) return
+    if (!gatewayConnected()) {
+      if (gatewayReconnecting() || Date.now() - lastDial < DIAL_MS) return
+      lastDial = Date.now()
+    }
     refreshing = true
     try {
       const result = await gatewayRequest<SessionActiveListResult>('session.active_list', {})

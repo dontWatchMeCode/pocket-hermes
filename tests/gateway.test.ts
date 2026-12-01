@@ -162,3 +162,16 @@ test('a gateway error settles running tools and streaming parts', () => {
   assert.equal(text?.type === 'text' && text.state, 'done')
   assert.equal(tool?.type === 'data-tool' && tool.data.state, 'unavailable')
 })
+
+test('a textless complete for a turn never seen does not open an empty bubble', () => {
+  const state = applyGatewayEvent(transcriptState(), { type: 'message.complete', payload: { status: 'interrupted' } })
+  assert.equal(state.messages.length, 0)
+  assert.equal(state.status, 'ready')
+})
+
+test('a null delta is a segment boundary', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'One' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: null } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Two' } })
+  assert.deepEqual(state.messages[0]?.parts.map(part => part.type === 'text' && part.text), ['One', 'Two'])
+})

@@ -97,7 +97,9 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       break
     case 'message.delta':
       next.status = 'streaming'
-      if (typeof payload.text === 'string') text('text', payload.text, typeof payload.offset === 'number' ? payload.offset : undefined, typeof payload.segment === 'number' ? payload.segment : undefined)
+      // `text: null` is the contract's segment boundary; the next chunk opens a fresh part.
+      if (payload.text === null) next.sealed = true
+      else if (typeof payload.text === 'string') text('text', payload.text, typeof payload.offset === 'number' ? payload.offset : undefined, typeof payload.segment === 'number' ? payload.segment : undefined)
       break
     case 'reasoning.delta':
     case 'thinking.delta':
@@ -138,9 +140,10 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       break
     }
     case 'message.complete': {
-      const message = assistant()
-      // Final text is authoritative for the final segment, not earlier commentary.
+      // Final text is authoritative for the final segment, not earlier commentary. A complete
+      // with no text for a turn this client never saw start must not open an empty bubble.
       if (typeof payload.text === 'string' && payload.text) {
+        const message = assistant()
         const last = message.parts.at(-1)
         if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = { type: 'text', text: payload.text, state: 'done' }
         else message.parts.push({ type: 'text', text: payload.text, state: 'done' })

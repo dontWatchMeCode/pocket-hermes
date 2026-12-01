@@ -3,7 +3,7 @@ import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
-import { applyGatewayEvent, transcriptState } from '~~/shared/gateway-transcript'
+import { applyGatewayEvent, closeOpenParts, transcriptState } from '~~/shared/gateway-transcript'
 import type { ChatMessage, HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
@@ -47,6 +47,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   // Attached and the resume snapshot applied: the first moment `sendMessage` accepts a turn.
   const ready = computed(() => attached.value && !hydrating.value)
   let runtimeId: string | undefined
+  // Survives a disconnect: the reconnect replay is keyed by the runtime id it was observed on,
+  // and attaching must wait for it even though `runtimeId` is cleared meanwhile.
+  let replayId: string | undefined
+  let interruptTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   let attaching = false
   const hydrating = ref(true)
@@ -90,8 +94,23 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function flushBuffer() {
     const pending = buffered
     buffered = []
-    for (const event of pending) state.value = applyGatewayEvent(state.value, event)
+    for (const event of pending) apply(event)
+  }
+
+  /** The one place a transcript event lands, live or buffered, with its side effects. */
+  function apply(event: Parameters<typeof applyGatewayEvent>[1]) {
+    state.value = applyGatewayEvent(state.value, event)
     if (state.value.error) error.value = new Error(state.value.error)
+    if (event.type === 'message.complete') {
+      clearTimeout(interruptTimer)
+      uncertain.value = false
+      controls.value = []
+      sessionStorage.removeItem(pendingKey)
+      uncertainPrompt.value = ''
+      setSessionActivity(id, null)
+      void refreshNuxtData('sessions')
+    }
+    if (event.type === 'session.title') void refreshNuxtData('sessions')
   }
 
   async function attach() {
@@ -103,7 +122,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     try {
       const client = await ensureGateway()
       if (disposed) return
-      if (runtimeId) await client.sessionReplayBarrier(runtimeId)
+      if (replayId) await client.sessionReplayBarrier(replayId)
       // Frames before this point are covered by the resume snapshot's inflight turn; keeping
       // them would apply the same text twice.
       buffered = []
@@ -114,6 +133,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       })
       if (stale()) return
       runtimeId = snapshot.session_id
+      replayId = runtimeId
       runtimeSession.value = runtimeId
       if (!runtimeId) throw new Error('Gateway returned no runtime session id')
       // Requests replayed before the resume answer are already in `controls`; anything from
@@ -216,7 +236,21 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   function onEvent(event: Parameters<typeof applyGatewayEvent>[1]) {
-    if (event.type !== 'error' && event.session_id !== runtimeId && event.session_id !== id) return
+    if (event.type === 'session.reclaimed') {
+      // A broadcast naming its session in the payload. The backend took the runtime away, so
+      // every later send would fail against it: resume a fresh one.
+      const payload = event.payload as { session_id?: string, stored_session_id?: string } | undefined
+      if (!runtimeId || (payload?.session_id !== runtimeId && payload?.stored_session_id !== id)) return
+      attachGeneration++
+      attached.value = false
+      runtimeId = undefined
+      runtimeSession.value = undefined
+      if (attaching) pendingAttach = true
+      else void attach()
+      return
+    }
+    // Only a session-less error is a broadcast; another chat's error is not this chat's.
+    if (event.session_id ? event.session_id !== runtimeId && event.session_id !== id : event.type !== 'error') return
     if (event.type === 'request.cancel') {
       const requestId = (event.payload as { id?: string } | undefined)?.id
       controls.value = controls.value.filter(control => control.id !== requestId)
@@ -231,23 +265,14 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (!hydrating.value) invalidateGateway('Conversation snapshot required')
       return
     }
+
     if (hydrating.value) {
       // The snapshot below is older than these frames, and the replay ring has already
       // advanced past them; replay them once the rebuild is done instead of dropping them.
       buffered.push(event)
       return
     }
-    state.value = applyGatewayEvent(state.value, event)
-    if (state.value.error) error.value = new Error(state.value.error)
-    if (event.type === 'message.complete') {
-      uncertain.value = false
-      controls.value = []
-      sessionStorage.removeItem(pendingKey)
-      uncertainPrompt.value = ''
-      setSessionActivity(id, null)
-      void refreshNuxtData('sessions')
-    }
-    if (event.type === 'session.title') void refreshNuxtData('sessions')
+    apply(event)
   }
 
   function start() {
@@ -324,9 +349,17 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   async function detachAttachment(item: ComposerAttachment): Promise<boolean> {
     const session = item.stagedFor
     if (!item.gatewayPath || !session) return true
-    if (!attached.value || runtimeId !== session) {
+    if (!attached.value) {
       error.value = new Error('Reconnect before removing an image that was already attached.')
       return false
+    }
+    // Staged into a runtime that is gone: nothing can carry it any more, and the staging
+    // sweep removes the copy.
+    if (runtimeId !== session) {
+      item.refText = undefined
+      item.stagedFor = undefined
+      item.gatewayPath = undefined
+      return true
     }
     try {
       const result = await gatewayRequest<ImageDetachResult>('image.detach', { session_id: session, path: item.gatewayPath }, 20_000)
@@ -417,11 +450,23 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       const result = await gatewayRequest<{ status?: string }>('session.interrupt', { session_id: runtimeId })
       // An ACK alone does not prove the turn stopped; the terminal event does. But a
       // `not_interrupted` answer means nothing was running, so drop the busy state.
-      if (result.status === 'not_interrupted' && ['submitted', 'streaming'].includes(status.value)) {
-        state.value = { ...state.value, status: 'ready', activeId: null }
-        setSessionActivity(id, null)
+      if (result.status === 'not_interrupted') settleTurn()
+      else {
+        // An accepted interrupt ends in `message.complete`; if that never arrives the turn
+        // must not stay busy (Stop shown, sends blocked) forever.
+        clearTimeout(interruptTimer)
+        interruptTimer = setTimeout(settleTurn, 10_000)
       }
     } catch { error.value = new Error('Could not confirm Stop. Reconnect and check the session.') }
+  }
+
+  /** End a turn locally: nothing it started may keep spinning. */
+  function settleTurn() {
+    if (!['submitted', 'streaming'].includes(status.value)) return
+    const next = { ...state.value, status: 'ready' as const, activeId: null }
+    closeOpenParts(next, 'interrupted')
+    state.value = next
+    setSessionActivity(id, null)
   }
 
   function approve(control: ServerRequest, choice: string) {
@@ -485,6 +530,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   onBeforeUnmount(() => {
     disposed = true
+    clearTimeout(interruptTimer)
     stop()
     setSessionActivity(id, null)
   })
