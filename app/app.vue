@@ -1,13 +1,12 @@
 <script setup lang="ts">
-const colorMode = useColorMode()
-
-const color = computed(() => (colorMode.value === 'dark' ? '#0a0a0a' : 'white'))
-
 useHead({
   meta: [
     { charset: 'utf-8' },
-    { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-    { key: 'theme-color', name: 'theme-color', content: color }
+    // Android resizes the layout for the keyboard (iOS does by default), so `h-dvh` keeps
+    // the composer above it instead of scrolling the header away.
+    { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
+    // Same value as `--ui-bg` and the manifest, so status bar, splash and app meet without a seam.
+    { key: 'theme-color', name: 'theme-color', content: '#111111' }
   ],
   link: [
     { rel: 'icon', href: '/favicon.ico' },

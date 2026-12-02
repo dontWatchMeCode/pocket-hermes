@@ -12,7 +12,7 @@ const props = defineProps<{
   olderError: boolean
   thinking: boolean
 }>()
-const emit = defineEmits<{ loadOlder: [], retryOlder: [] }>()
+const emit = defineEmits<{ loadOlder: [], retryOlder: [], revealed: [] }>()
 const viewport = useTemplateRef<HTMLElement>('viewport')
 const content = useTemplateRef<HTMLElement>('content')
 // Keep expansion state when an offscreen row becomes a measured spacer.
@@ -63,6 +63,7 @@ function reveal() {
   frame = requestAnimationFrame(async () => {
     if (!interacted) await toBottom()
     revealed.value = true
+    emit('revealed')
   })
 }
 

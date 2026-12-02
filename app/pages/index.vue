@@ -63,7 +63,7 @@ async function submit() {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="flex flex-1 flex-col items-center justify-center px-4 pb-[12vh]">
-      <UIcon name="i-lucide-orbit" class="mb-5 size-9 text-neutral-500" />
+      <UIcon name="i-lucide-orbit" class="mb-5 size-9 text-(--chat-muted)" />
       <h1 class="mb-2 text-2xl font-medium tracking-tight text-(--ui-text-highlighted)">
         What's on your mind?
       </h1>
@@ -74,8 +74,9 @@ async function submit() {
         <ChatComposer
           ref="composer"
           v-model="input"
-          :status="creating ? 'submitted' : 'ready'"
-          :disabled="creating || readonly"
+          status="ready"
+          :sending="creating"
+          :disabled="readonly"
           :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
           :suggestions="suggestions"
           :suggestion-index="suggestionIndex"

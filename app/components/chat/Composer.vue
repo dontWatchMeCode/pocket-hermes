@@ -171,7 +171,8 @@ function keepFileDrop(event: DragEvent) {
 }
 
 onMounted(() => {
-  textarea.value?.focus()
+  // On touch, focus opens the keyboard over the conversation that was just opened.
+  if (matchMedia('(pointer: fine)').matches) textarea.value?.focus()
   resize()
   // A drop on the transcript must not navigate the PWA to the file.
   window.addEventListener('dragover', keepFileDrop)
@@ -222,9 +223,9 @@ onBeforeUnmount(() => {
           @click="emit('suggestPick', position)"
         >
           <span class="shrink-0 text-[13px] font-medium">{{ row.label }}</span>
-          <span class="min-w-0 flex-1 truncate text-[11px] text-neutral-500">{{ row.meta }}</span>
+          <span class="min-w-0 flex-1 truncate text-[11px] text-(--chat-muted)">{{ row.meta }}</span>
         </button>
-        <p v-if="suggestionsLoading && !suggestionRows.length" class="px-2 py-1.5 text-[11px] text-neutral-500">
+        <p v-if="suggestionsLoading && !suggestionRows.length" class="px-2 py-1.5 text-[11px] text-(--chat-muted)">
           Searching…
         </p>
       </div>
@@ -253,13 +254,13 @@ onBeforeUnmount(() => {
             <p class="max-w-[10rem] truncate text-xs text-neutral-200" :title="item.name">
               {{ item.name }}
             </p>
-            <p class="text-[10px] text-neutral-500">
+            <p class="text-[10px] text-(--chat-muted)">
               {{ formatBytes(item.size) }}
             </p>
           </div>
           <button
             type="button"
-            class="grid size-5 shrink-0 place-items-center rounded-md text-neutral-500 hover:bg-white/10 hover:text-white"
+            class="relative grid size-5 shrink-0 place-items-center rounded-md text-(--chat-muted) tap-target hover:bg-white/10 hover:text-white"
             :aria-label="`Remove ${item.name}`"
             :disabled="locked"
             @click="emit('removeAttachment', item.id)"
@@ -286,7 +287,7 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="locked || chips.length >= MAX_ATTACHMENTS"
           aria-label="Attach files"
-          class="mb-0.5 size-9 justify-center rounded-full"
+          class="size-10 justify-center rounded-full"
           @click="fileInput?.click()"
         />
         <textarea
@@ -301,7 +302,7 @@ onBeforeUnmount(() => {
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"
-          class="max-h-[200px] min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
+          class="max-h-[200px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
           data-testid="composer-input"
           @keyup="onKeyup"
           @click="emitCaret"
@@ -319,7 +320,7 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="locked"
           aria-label="Stop"
-          class="mb-0.5 rounded-full"
+          class="size-10 justify-center rounded-full"
           @click="emit('stop')"
         />
         <UButton
@@ -330,7 +331,7 @@ onBeforeUnmount(() => {
           size="sm"
           square
           aria-label="Send"
-          class="mb-0.5 rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
+          class="size-10 justify-center rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :disabled="!canSend"
         >
           <LoadingIndicator v-if="sending" class="size-4" />

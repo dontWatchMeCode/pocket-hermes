@@ -10,6 +10,9 @@ export interface SessionGroup {
   items: SessionSummary[]
 }
 
+/** Title for a chat the session list does not name yet. */
+export const NEW_CHAT_TITLE = 'New conversation'
+
 const DAY = 86_400_000
 
 const BUCKETS = [

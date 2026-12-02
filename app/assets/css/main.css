@@ -7,16 +7,14 @@
 
 @layer base {
   body {
-    @apply bg-neutral-50 dark:bg-neutral-950;
+    background: var(--ui-bg);
   }
 }
 
+/* Dark only (`colorMode` is pinned in nuxt.config). `--ui-*` must sit on `html.dark` to beat
+   Nuxt UI's own `.dark` values; `--ui-bg` matches the manifest and theme-color. */
 :root {
   --ui-container: 60rem;
-  --chat-sidebar: #f1f1f1;
-  --chat-panel: #eeeeee;
-  --chat-user: #dddddd;
-  --chat-muted: #666666;
 }
 
 html.dark {
@@ -29,6 +27,20 @@ html.dark {
   --chat-panel: #1e1e1e;
   --chat-user: #363636;
   --chat-muted: #999999;
+}
+
+/* A 40px hit area around a smaller control, without changing its layout. The control must
+   be positioned (relative or absolute). */
+@utility tap-target {
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.5rem);
+    height: max(100%, 2.5rem);
+    transform: translate(-50%, -50%);
+  }
 }
 
 html.dark .shiki span {
@@ -176,6 +188,7 @@ html.dark .shiki span {
   border-radius: 0.375rem;
   font-size: 0.8125rem;
   white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   list-style: none;
 }

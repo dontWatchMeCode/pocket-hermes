@@ -12,7 +12,8 @@ const activeId = computed(() => (route.params.id as string | undefined))
 const mock = computed(() => route.query.mock === '1')
 const currentTitle = computed(() => {
   const item = groups.value.flatMap(group => group.items).find(session => session.id === activeId.value)
-  return item?.title ?? 'Hermes'
+  if (!activeId.value) return 'Hermes'
+  return item?.title ?? NEW_CHAT_TITLE
 })
 
 function newChat() {
@@ -35,9 +36,16 @@ function toggleMock() {
 
 // First load only: pins land after the list and would push it down, so cover the app until
 // both are in. A later sessions refresh updates in place.
+// Capped, so a hung request leaves a list that shifts once instead of a blank app.
 const booted = ref(false)
+const BOOT_CAP_MS = 2000
 watchEffect(() => {
   if (!sessionsPending.value && pinsLoaded.value) booted.value = true
+})
+onMounted(() => {
+  setTimeout(() => {
+    booted.value = true
+  }, BOOT_CAP_MS)
 })
 
 watch(() => route.fullPath, () => {
@@ -78,7 +86,11 @@ watch(() => mock.value, (on) => {
       v-model:open="drawerOpen"
       side="left"
       title="Chats"
-      :ui="{ content: 'bg-(--chat-sidebar)' }"
+      :ui="{
+        content: 'bg-(--chat-sidebar)',
+        header: 'pt-[max(1rem,env(safe-area-inset-top))]',
+        body: 'pb-[max(1rem,env(safe-area-inset-bottom))]'
+      }"
     >
       <template #body>
         <SessionList
@@ -99,15 +111,21 @@ watch(() => mock.value, (on) => {
           color="neutral"
           variant="ghost"
           aria-label="Open sessions"
+          class="size-10 shrink-0 justify-center"
           @click="drawerOpen = true"
         />
         <span class="min-w-0 flex-1 truncate text-center text-sm font-medium">{{ currentTitle }}</span>
         <span v-if="mock" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400" title="Mock — no prompts, no model turns">
           mock
         </span>
+        <span v-else-if="readonly" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
+          read-only
+        </span>
+        <!-- Balances the menu button so the title stays centred. -->
+        <span v-if="!activeId" class="size-10 shrink-0" aria-hidden="true" />
         <button
-          v-if="activeId"
-          class="ml-auto grid size-9 shrink-0 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+          v-else
+          class="grid size-10 shrink-0 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
           type="button"
           :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
           :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no model turns'"

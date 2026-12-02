@@ -17,7 +17,7 @@ const output = computed(() => displayValue(props.tool.output))
     <summary class="activity-row-summary">
       <LoadingIndicator v-if="running" class="size-3.5" />
       <span v-if="running" class="sr-only">Running:</span>
-      <span class="shrink-0 font-medium" :class="tool.state === 'failed' ? 'text-(--ui-error)' : 'text-(--ui-text)'">{{ title }}</span>
+      <span class="max-w-[70%] shrink-0 truncate font-medium" :class="tool.state === 'failed' ? 'text-(--ui-error)' : 'text-(--ui-text)'">{{ title }}</span>
       <span v-if="preview" class="min-w-0 truncate font-mono text-xs">{{ preview }}</span>
       <span v-if="status" class="shrink-0 text-amber-500">{{ status }}</span>
       <span v-if="tool.duration !== undefined" class="ml-auto shrink-0 pl-2 tabular-nums">{{ tool.duration.toFixed(1) }}s</span>

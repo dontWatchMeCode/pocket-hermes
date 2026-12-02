@@ -273,6 +273,14 @@ const hasContent = computed(() =>
 // end in the same spinner, instead of stacking two status lines above the composer.
 const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || (!ready.value && !recovering.value) || pending.value.id === id))
 
+const showTranscript = computed(() => hasContent.value || (!mock.value && nextOffset.value !== null))
+// The transcript paints invisibly until its Markdown settles; keep the loading state over it
+// until then, so opening reads loading → content with no blank beat in between.
+const transcriptRevealed = ref(false)
+watch(showTranscript, (shown) => {
+  if (!shown) transcriptRevealed.value = false
+})
+
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 const canLoadOlder = computed(() => !mock.value && nextOffset.value !== null
   && !loadingOlder.value && !olderError.value && !initialising.value)
@@ -302,7 +310,7 @@ function retryOlder() {
 }
 
 const { sessions } = useSessions()
-const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? 'New conversation')
+const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? NEW_CHAT_TITLE)
 
 function onCaret(text: string, position: number) {
   caret.value = position
@@ -476,15 +484,18 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="relative hidden min-h-16 items-center gap-3 px-6 py-3 md:flex">
-      <p class="absolute left-1/2 flex max-w-[55%] -translate-x-1/2 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
+    <!-- Equal flexible sides centre the title; when space runs out the title truncates
+         instead of sliding under the controls. -->
+    <header class="hidden min-h-16 items-center gap-3 px-6 py-3 md:flex">
+      <div class="flex-1 basis-0" />
+      <p class="flex min-w-0 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
         <UIcon name="i-lucide-message-circle" class="size-3.5 shrink-0 text-(--chat-muted)" />
         <span class="truncate">{{ title }}</span>
       </p>
-      <div class="ml-auto flex shrink-0 items-center gap-2">
+      <div class="flex flex-1 basis-0 items-center justify-end gap-2">
         <button
           type="button"
-          class="grid size-6 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+          class="relative grid size-6 shrink-0 place-items-center rounded-md tap-target text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
           :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
           :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no gateway'"
           @click="toggleMock"
@@ -499,7 +510,7 @@ onBeforeUnmount(() => {
 
     <div class="relative flex min-h-0 flex-1 flex-col">
       <ChatTranscript
-        v-if="hasContent || (!mock && nextOffset !== null)"
+        v-if="showTranscript"
         ref="transcript"
         :messages="displayMessages"
         :has-older="!mock && nextOffset !== null"
@@ -508,7 +519,8 @@ onBeforeUnmount(() => {
         :older-error="olderError"
         :thinking="thinking"
         class="transition-opacity"
-        :class="stale ? 'opacity-40' : ''"
+        :class="stale ? 'pb-24 opacity-40' : ''"
+        @revealed="transcriptRevealed = true"
         @load-older="loadOlder"
         @retry-older="retryOlder"
       />
@@ -528,7 +540,7 @@ onBeforeUnmount(() => {
             <p class="text-base font-medium text-neutral-300">
               New conversation
             </p>
-            <p class="max-w-sm text-sm text-neutral-500">
+            <p class="max-w-sm text-sm text-(--chat-muted)">
               It runs on your own gateway — tools, files and history stay on the box.
             </p>
           </div>
@@ -562,7 +574,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-if="initialising && !historyError"
+        v-if="(initialising || (showTranscript && !transcriptRevealed)) && !historyError"
         class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
         aria-live="polite"
       >
@@ -631,7 +643,7 @@ onBeforeUnmount(() => {
           </p>
           <button
             type="button"
-            class="ml-auto text-xs text-neutral-500 hover:text-white"
+            class="relative ml-auto text-xs text-(--chat-muted) tap-target hover:text-white"
             aria-label="Dismiss command output"
             @click="commandOutput = null"
           >
@@ -675,7 +687,7 @@ onBeforeUnmount(() => {
         />
         <template #content>
           <div class="w-64 p-1.5" role="group" aria-label="Mock controls">
-            <p class="px-2 pb-1 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+            <p class="px-2 pb-1 text-[11px] font-semibold tracking-wider text-(--chat-muted) uppercase">
               Mock — no prompts, no model turns
             </p>
             <button

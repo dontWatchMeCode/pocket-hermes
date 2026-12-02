@@ -3,7 +3,7 @@ const loaded = () => useState('pinsLoaded', () => false)
 let loading: Promise<void> | undefined
 
 async function load() {
-  loading ??= $fetch<{ ids: string[] }>('/api/pins')
+  loading ??= $fetch<{ ids: string[] }>('/api/pins', { timeout: 5000 })
     .then((result) => {
       pinned().value = result.ids
     })
@@ -21,6 +21,7 @@ async function load() {
  */
 export function usePins() {
   const ids = pinned()
+  const toast = useToast()
 
   onMounted(() => {
     void load()
@@ -36,6 +37,7 @@ export function usePins() {
       ids.value = saved.ids
     } catch {
       ids.value = previous
+      toast.add({ title: pinnedNow ? 'Could not pin chat' : 'Could not unpin chat', color: 'error', icon: 'i-lucide-pin-off' })
     }
   }
 

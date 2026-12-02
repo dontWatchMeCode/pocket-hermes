@@ -127,8 +127,8 @@ function stateLabel(state: string) {
       <div v-for="session in section.items" :key="session.id" class="group relative">
         <button
           type="button"
-          class="flex min-h-12 w-full items-center gap-3 rounded-2xl py-2 pl-2.5 pr-8 text-left text-[13px] leading-5 text-(--ui-text) transition-colors hover:bg-white/5"
-          :class="session.id === activeId && 'bg-white/8'"
+          class="flex min-h-12 w-full items-center gap-3 rounded-2xl py-2 pl-2.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
+          :class="session.id === activeId ? 'bg-white/8' : 'hover:bg-white/5'"
           :aria-current="session.id === activeId ? 'page' : undefined"
           @pointerdown="prefetch(session.id)"
           @focus="prefetch(session.id)"
@@ -148,10 +148,10 @@ function stateLabel(state: string) {
         </button>
         <button
           type="button"
-          class="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity hover:bg-white/10 hover:text-white focus-visible:opacity-100"
+          class="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity tap-target hover:bg-white/10 hover:text-white focus-visible:opacity-100"
           :class="section.pinned
             ? 'text-(--ui-primary)'
-            : 'text-neutral-500 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
+            : 'text-(--chat-muted) max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
           :aria-label="pinLabel(section.pinned)"
           :title="pinLabel(section.pinned)"
           :disabled="pinsDisabled"
@@ -162,7 +162,7 @@ function stateLabel(state: string) {
       </div>
     </div>
 
-    <p v-if="nothingMatches" class="px-2 text-sm text-neutral-500">
+    <p v-if="nothingMatches" class="px-2 text-sm text-(--chat-muted)">
       No chats match “{{ query.trim() }}”.
     </p>
 
@@ -170,7 +170,7 @@ function stateLabel(state: string) {
       {{ error }}
     </p>
 
-    <p v-if="!groups.length && !error" class="px-2 text-sm text-neutral-500">
+    <p v-if="!groups.length && !error" class="px-2 text-sm text-(--chat-muted)">
       No sessions yet.
     </p>
   </nav>
