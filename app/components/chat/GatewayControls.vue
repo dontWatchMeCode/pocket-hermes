@@ -6,6 +6,8 @@ const props = defineProps<{ controls: ServerRequest[], disabled: boolean }>()
 const emit = defineEmits<{
   approve: [control: ServerRequest, choice: string]
   answer: [control: ServerRequest, qid: string, answer: string | null]
+  /** A card (or question) went away and took the focus with it. */
+  vacated: []
 }>()
 
 function questions(control: ServerRequest) {
@@ -20,6 +22,13 @@ function approvalChoices(control: ServerRequest): string[] {
   const raw = control.params.choices
   return Array.isArray(raw) ? raw.filter((choice): choice is string => ['once', 'session', 'always', 'deny'].includes(choice)) : ['once', 'deny']
 }
+
+// One key per visible question; one that disappears was most likely just answered.
+const keys = computed(() => shown.value.map(control => `${control.id}:${questions(control)[0]?.qid ?? ''}`))
+watch(keys, (next, previous) => {
+  const active = document.activeElement
+  if (previous.some(key => !next.includes(key)) && (!active || active === document.body)) emit('vacated')
+}, { flush: 'post' })
 
 const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }
 </script>
@@ -44,6 +53,7 @@ const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for
           <UButton
             v-for="choice in approvalChoices(control)"
             :key="choice"
+            class="min-h-10"
             :disabled="disabled"
             :color="choice === 'deny' ? 'neutral' : 'primary'"
             variant="soft"

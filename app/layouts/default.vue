@@ -61,9 +61,9 @@ watch(() => mock.value, (on) => {
 </script>
 
 <template>
-  <div class="flex h-dvh overflow-hidden bg-(--ui-bg) text-(--ui-text)">
+  <div class="flex h-(--app-height) overflow-hidden bg-(--ui-bg) text-(--ui-text)">
     <aside
-      class="hidden w-[17rem] shrink-0 flex-col border-r border-(--ui-border) bg-(--chat-sidebar) pt-5 md:flex"
+      class="hidden w-[calc(17rem+env(safe-area-inset-left))] shrink-0 flex-col border-r border-(--ui-border) bg-(--chat-sidebar) pt-5 pl-[env(safe-area-inset-left)] md:flex"
     >
       <div class="flex items-center gap-2.5 px-5 pb-5 text-base font-semibold tracking-tight">
         <UIcon name="i-lucide-orbit" class="size-5 text-neutral-400" />
@@ -76,6 +76,7 @@ watch(() => mock.value, (on) => {
         :groups="groups"
         :active-id="activeId"
         :live="statuses"
+        :loading="sessionsPending"
         :error="sessionsError ? 'Sessions unavailable.' : ''"
         @new-chat="newChat"
         @select="select"
@@ -87,8 +88,9 @@ watch(() => mock.value, (on) => {
       side="left"
       title="Chats"
       :ui="{
-        content: 'bg-(--chat-sidebar)',
+        content: 'bg-(--chat-sidebar) pl-[env(safe-area-inset-left)]',
         header: 'pt-[max(1rem,env(safe-area-inset-top))]',
+        close: 'top-[max(1rem,env(safe-area-inset-top))]',
         body: 'pb-[max(1rem,env(safe-area-inset-bottom))]'
       }"
     >
@@ -97,6 +99,7 @@ watch(() => mock.value, (on) => {
           :groups="groups"
           :active-id="activeId"
           :live="statuses"
+          :loading="sessionsPending"
           :error="sessionsError ? 'Sessions unavailable.' : ''"
           @new-chat="newChat"
           @select="select"
@@ -104,35 +107,41 @@ watch(() => mock.value, (on) => {
       </template>
     </USlideover>
 
-    <div class="flex min-w-0 flex-1 flex-col">
+    <!-- Landscape phones reach `md`: keep both edges off the notch and the rounded corners. -->
+    <div class="flex min-w-0 flex-1 flex-col pr-[env(safe-area-inset-right)] max-md:pl-[env(safe-area-inset-left)]">
+      <!-- Equal flexible sides keep the title centred whatever sits on the right. -->
       <header class="flex items-center gap-2 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
-        <UButton
-          icon="i-lucide-menu"
-          color="neutral"
-          variant="ghost"
-          aria-label="Open sessions"
-          class="size-10 shrink-0 justify-center"
-          @click="drawerOpen = true"
-        />
-        <span class="min-w-0 flex-1 truncate text-center text-sm font-medium">{{ currentTitle }}</span>
-        <span v-if="mock" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400" title="Mock — no prompts, no model turns">
-          mock
-        </span>
-        <span v-else-if="readonly" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
-          read-only
-        </span>
-        <!-- Balances the menu button so the title stays centred. -->
-        <span v-if="!activeId" class="size-10 shrink-0" aria-hidden="true" />
-        <button
-          v-else
-          class="grid size-10 shrink-0 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
-          type="button"
-          :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
-          :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no model turns'"
-          @click="toggleMock"
-        >
-          <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-4" />
-        </button>
+        <div class="flex flex-1 basis-0">
+          <UButton
+            icon="i-lucide-menu"
+            color="neutral"
+            variant="ghost"
+            aria-label="Open sessions"
+            class="size-10 shrink-0 justify-center"
+            @click="drawerOpen = true"
+          />
+        </div>
+        <component :is="activeId ? 'h1' : 'span'" class="min-w-0 truncate text-sm font-medium">
+          {{ currentTitle }}
+        </component>
+        <div class="flex flex-1 basis-0 items-center justify-end gap-2">
+          <span v-if="mock" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400" title="Mock — no prompts, no model turns">
+            mock
+          </span>
+          <span v-else-if="readonly" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
+            read-only
+          </span>
+          <button
+            v-if="activeId"
+            class="grid size-10 shrink-0 place-items-center rounded-md text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
+            type="button"
+            :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
+            :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no model turns'"
+            @click="toggleMock"
+          >
+            <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-4" />
+          </button>
+        </div>
       </header>
 
       <main class="flex min-h-0 flex-1 flex-col">

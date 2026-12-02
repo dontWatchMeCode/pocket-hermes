@@ -4,7 +4,7 @@ import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
 import { useReadOnly } from '~/composables/useReadOnly'
 
-const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, error?: string }>()
+const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, error?: string, loading?: boolean }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
 
 const query = ref('')
@@ -117,7 +117,20 @@ function stateLabel(state: string) {
         aria-label="Search chats"
         @keydown.esc="closeSearch"
         @blur="!query && closeSearch()"
-      />
+      >
+        <template #trailing>
+          <UButton
+            color="neutral"
+            variant="link"
+            size="sm"
+            icon="i-lucide-x"
+            class="relative tap-target"
+            aria-label="Close search"
+            @mousedown.prevent
+            @click="closeSearch"
+          />
+        </template>
+      </UInput>
     </div>
 
     <div v-for="section in sections" :key="section.id" class="flex flex-col gap-0.5">
@@ -151,7 +164,7 @@ function stateLabel(state: string) {
           class="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity tap-target hover:bg-white/10 hover:text-white focus-visible:opacity-100"
           :class="section.pinned
             ? 'text-(--ui-primary)'
-            : 'text-(--chat-muted) max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100'"
+            : 'text-(--chat-muted) pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100'"
           :aria-label="pinLabel(section.pinned)"
           :title="pinLabel(section.pinned)"
           :disabled="pinsDisabled"
@@ -170,7 +183,11 @@ function stateLabel(state: string) {
       {{ error }}
     </p>
 
-    <p v-if="!groups.length && !error" class="px-2 text-sm text-(--chat-muted)">
+    <p v-if="!groups.length && !error && loading" class="flex items-center gap-2 px-2 text-sm text-(--chat-muted)" role="status">
+      <LoadingIndicator class="size-4" />
+      Loading chats…
+    </p>
+    <p v-else-if="!groups.length && !error" class="px-2 text-sm text-(--chat-muted)">
       No sessions yet.
     </p>
   </nav>

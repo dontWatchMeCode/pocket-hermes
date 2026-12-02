@@ -2,8 +2,8 @@
 useHead({
   meta: [
     { charset: 'utf-8' },
-    // Android resizes the layout for the keyboard (iOS does by default), so `h-dvh` keeps
-    // the composer above it instead of scrolling the header away.
+    // Chrome on Android resizes the layout for the keyboard with this; iOS ignores it and is
+    // handled by plugins/viewport.client.ts.
     { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
     // Same value as `--ui-bg` and the manifest, so status bar, splash and app meet without a seam.
     { key: 'theme-color', name: 'theme-color', content: '#111111' }

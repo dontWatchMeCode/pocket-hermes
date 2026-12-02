@@ -114,7 +114,12 @@ function setCaret(position: number) {
   el.setSelectionRange(position, position)
 }
 
-defineExpose({ setCaret })
+/** Back to the draft after a card the user answered goes away. Touch would raise the keyboard. */
+function focus() {
+  if (matchMedia('(pointer: fine)').matches) textarea.value?.focus({ preventScroll: true })
+}
+
+defineExpose({ setCaret, focus })
 
 function send() {
   if (!canSend.value) return
@@ -235,7 +240,7 @@ onBeforeUnmount(() => {
         <div
           v-for="item in chips"
           :key="item.id"
-          class="flex max-w-full items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg) py-1 pl-1 pr-2"
+          class="flex max-w-full items-center gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg) py-1 pl-1 pr-1"
         >
           <img
             v-if="item.kind === 'image' && item.previewUrl && !brokenPreviews.has(item.id)"
@@ -260,7 +265,7 @@ onBeforeUnmount(() => {
           </div>
           <button
             type="button"
-            class="relative grid size-5 shrink-0 place-items-center rounded-md text-(--chat-muted) tap-target hover:bg-white/10 hover:text-white"
+            class="grid size-8 shrink-0 place-items-center rounded-lg text-(--chat-muted) hover:bg-white/10 hover:text-white"
             :aria-label="`Remove ${item.name}`"
             :disabled="locked"
             @click="emit('removeAttachment', item.id)"
@@ -294,7 +299,9 @@ onBeforeUnmount(() => {
           ref="textarea"
           v-model="modelValue"
           rows="1"
-          :disabled="locked"
+          :readonly="locked"
+          :aria-disabled="locked"
+          aria-label="Message"
           :placeholder="placeholder ?? 'Message Hermes…'"
           aria-autocomplete="list"
           :aria-expanded="suggestionsOpen || suggestionsLoading"
@@ -302,7 +309,8 @@ onBeforeUnmount(() => {
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"
-          class="max-h-[200px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none placeholder:text-neutral-400"
+          class="max-h-[200px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none transition-opacity placeholder:text-neutral-400"
+          :class="locked && 'opacity-60'"
           data-testid="composer-input"
           @keyup="onKeyup"
           @click="emitCaret"

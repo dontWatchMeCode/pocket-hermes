@@ -133,6 +133,13 @@ function active(row: Row) {
   return false
 }
 
+// One permanent live region: a status row inserted with its text is usually not announced.
+const replying = computed(() => props.thinking || rows.value.some(active))
+const announcement = ref('')
+watch(replying, (now, before) => {
+  announcement.value = now ? 'Hermes is working…' : before ? 'Reply finished' : ''
+})
+
 function toggleGroup(row: Extract<TranscriptRow, { type: 'group' }>) {
   for (const entry of row.entries) {
     if (row.open) openGroups.delete(entry.key)
@@ -244,6 +251,9 @@ onBeforeUnmount(() => {
     @keydown="navigate"
     @scroll.passive="onScroll"
   >
+    <p class="sr-only" role="status">
+      {{ announcement }}
+    </p>
     <div ref="content" class="chat-lane py-5 text-[15px] leading-6" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="row in rows"
@@ -269,7 +279,7 @@ onBeforeUnmount(() => {
           <button
             v-else-if="olderError"
             type="button"
-            class="underline"
+            class="min-h-10 px-2 underline"
             @click="emit('retryOlder')"
           >
             Could not load older messages — retry
@@ -277,7 +287,7 @@ onBeforeUnmount(() => {
           <button
             v-else
             type="button"
-            class="underline"
+            class="min-h-10 px-2 underline"
             :disabled="!canLoadOlder"
             @click="loadOlder"
           >
@@ -319,7 +329,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
         </div>
-        <div v-else class="flex items-center gap-2 px-1 pb-5 text-sm text-(--chat-muted)" role="status">
+        <div v-else class="flex items-center gap-2 px-1 pb-5 text-sm text-(--chat-muted)">
           <LoadingIndicator class="size-4" />
           Working…
         </div>

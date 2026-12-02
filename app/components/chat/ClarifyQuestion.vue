@@ -37,6 +37,7 @@ function sendFree() {
       <UButton
         v-for="choice in question.choices"
         :key="choice"
+        class="min-h-10"
         :disabled="disabled"
         color="neutral"
         variant="soft"
@@ -51,6 +52,7 @@ function sendFree() {
         <UButton
           v-for="choice in question.choices"
           :key="choice"
+          class="min-h-10"
           :disabled="disabled"
           :color="picked.includes(choice) ? 'primary' : 'neutral'"
           :variant="picked.includes(choice) ? 'solid' : 'soft'"
@@ -67,7 +69,11 @@ function sendFree() {
         placeholder="Anything else? (optional)"
         @keydown.enter.prevent="sendMulti"
       />
-      <UButton :disabled="disabled" @click="sendMulti">
+      <UButton
+        class="min-h-10"
+        :disabled="disabled"
+        @click="sendMulti"
+      >
         Answer
       </UButton>
     </template>
@@ -79,7 +85,11 @@ function sendFree() {
         class="w-full"
         placeholder="Your answer…"
       />
-      <UButton type="submit" :disabled="disabled || !draft.trim()">
+      <UButton
+        class="min-h-10"
+        type="submit"
+        :disabled="disabled || !draft.trim()"
+      >
         Answer
       </UButton>
     </form>

@@ -22,7 +22,7 @@ const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
 const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
 const input = ref('')
-const composer = ref<{ setCaret: (position: number) => void } | null>(null)
+const composer = ref<{ setCaret: (position: number) => void, focus: () => void } | null>(null)
 const caret = ref(0)
 const commandOutput = ref<{ name: string, text: string } | null>(null)
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
@@ -280,6 +280,7 @@ const transcriptRevealed = ref(false)
 watch(showTranscript, (shown) => {
   if (!shown) transcriptRevealed.value = false
 })
+const loadingShown = computed(() => (initialising.value || (showTranscript.value && !transcriptRevealed.value)) && !historyError.value)
 
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 const canLoadOlder = computed(() => !mock.value && nextOffset.value !== null
@@ -303,6 +304,9 @@ const thinking = computed(() => {
 // The transcript is on screen but the socket is not attached: fade it, float the bar.
 // In mock mode a toggle drives the same state so it can be checked without killing anything.
 const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.value)
+const staleMessage = computed(() => mock.value
+  ? 'Simulated disconnect — nothing was contacted.'
+  : (error.value?.message ?? 'Reconnecting to the gateway…'))
 
 function retryOlder() {
   olderError.value = false
@@ -311,6 +315,7 @@ function retryOlder() {
 
 const { sessions } = useSessions()
 const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? NEW_CHAT_TITLE)
+useHead({ title: () => `${title.value} · Hermes` })
 
 function onCaret(text: string, position: number) {
   caret.value = position
@@ -488,10 +493,10 @@ onBeforeUnmount(() => {
          instead of sliding under the controls. -->
     <header class="hidden min-h-16 items-center gap-3 px-6 py-3 md:flex">
       <div class="flex-1 basis-0" />
-      <p class="flex min-w-0 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
+      <h1 class="flex min-w-0 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
         <UIcon name="i-lucide-message-circle" class="size-3.5 shrink-0 text-(--chat-muted)" />
         <span class="truncate">{{ title }}</span>
-      </p>
+      </h1>
       <div class="flex flex-1 basis-0 items-center justify-end gap-2">
         <button
           type="button"
@@ -531,7 +536,7 @@ onBeforeUnmount(() => {
         <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
           <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             {{ historyError.message }}
-            <button type="button" class="underline" @click="checkRecovery">
+            <button type="button" class="relative underline tap-target" @click="checkRecovery">
               Retry
             </button>
           </div>
@@ -549,23 +554,25 @@ onBeforeUnmount(() => {
 
       <!-- The transcript is stale while the socket is down: fade it and float the status
            bar over its lower edge, just above the composer. -->
+      <!-- Live regions must exist before their text changes, or nothing is announced. -->
+      <p class="sr-only" role="status">
+        {{ loadingShown ? 'Loading conversation…' : stale ? staleMessage : '' }}
+      </p>
+
       <div
-        v-if="stale"
+        v-if="stale && !loadingShown"
         class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
-        role="status"
-        aria-live="polite"
       >
         <div class="mx-auto flex w-full max-w-[450px] items-start gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
           <LoadingIndicator class="mt-0.5 size-4 text-neutral-400" />
           <!-- Width stays fixed; long errors wrap and the bar grows in height only. -->
           <p class="min-w-0 flex-1 whitespace-pre-wrap break-words text-neutral-300">
-            {{ mock ? 'Simulated disconnect — nothing was contacted.' : (error?.message ?? 'Reconnecting to the gateway…') }}
+            {{ staleMessage }}
           </p>
           <UButton
-            size="xs"
             color="neutral"
             variant="soft"
-            class="shrink-0"
+            class="min-h-10 shrink-0"
             @click="reconnect"
           >
             Reconnect
@@ -574,9 +581,9 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-if="(initialising || (showTranscript && !transcriptRevealed)) && !historyError"
+        v-if="loadingShown"
         class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
-        aria-live="polite"
+        aria-hidden="true"
       >
         <LoadingIndicator class="size-4" />
         Loading conversation…
@@ -597,7 +604,7 @@ onBeforeUnmount(() => {
         <p v-if="queued">
           A message is queued.
         </p>
-        <button type="button" class="underline" @click="checkRecovery">
+        <button type="button" class="min-h-10 underline" @click="checkRecovery">
           Check again
         </button>
       </div>
@@ -606,6 +613,7 @@ onBeforeUnmount(() => {
         :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached) || answering"
         @approve="onApprove"
         @answer="onAnswer"
+        @vacated="composer?.focus()"
       />
       <details
         v-for="reply in mock ? [] : unsavedReplies"
@@ -616,7 +624,7 @@ onBeforeUnmount(() => {
           Received reply not confirmed in saved history
         </summary>
         <pre class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words">{{ reply.text }}</pre>
-        <button type="button" class="mt-2 underline" @click="dismissReply(reply.id)">
+        <button type="button" class="mt-1 min-h-10 underline" @click="dismissReply(reply.id)">
           Dismiss received reply
         </button>
       </details>
@@ -625,7 +633,7 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="!mock && historyError && hasContent" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ historyError.message }}
-        <button type="button" class="underline" @click="checkRecovery">
+        <button type="button" class="relative underline tap-target" @click="checkRecovery">
           Retry saved history
         </button>
       </p>
@@ -643,7 +651,7 @@ onBeforeUnmount(() => {
           </p>
           <button
             type="button"
-            class="relative ml-auto text-xs text-(--chat-muted) tap-target hover:text-white"
+            class="-mr-2 ml-auto min-h-10 px-2 text-xs text-(--chat-muted) hover:text-white"
             aria-label="Dismiss command output"
             @click="commandOutput = null"
           >
@@ -657,14 +665,14 @@ onBeforeUnmount(() => {
         <button
           v-if="uncertainPrompt"
           type="button"
-          class="underline"
+          class="relative underline tap-target"
           @click="copyPending"
         >
           Copy to draft
         </button>
         <button
           type="button"
-          class="ml-2 underline"
+          class="relative ml-2 underline tap-target"
           aria-label="Dismiss the unconfirmed submission notice"
           @click="dismissPending"
         >
