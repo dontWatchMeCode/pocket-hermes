@@ -563,16 +563,18 @@ onBeforeUnmount(() => {
         v-if="stale && !loadingShown"
         class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
       >
-        <div class="mx-auto flex w-full max-w-[450px] items-start gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
-          <LoadingIndicator class="mt-0.5 size-4 text-neutral-400" />
-          <!-- Width stays fixed; long errors wrap and the bar grows in height only. -->
-          <p class="min-w-0 flex-1 whitespace-pre-wrap break-words text-neutral-300">
+        <!-- Shrinks to the message, so a short one stays a one-line pill; a long error wraps
+             up to the cap with the dot and button centred against it. -->
+        <div class="mx-auto flex w-fit max-w-[min(100%,28rem)] items-center gap-2.5 rounded-2xl border border-(--ui-border) bg-(--ui-bg-elevated) py-1.5 pr-1.5 pl-3.5 text-[13px] leading-5 shadow-lg">
+          <LoadingIndicator class="size-3.5 text-(--chat-muted)" />
+          <p class="min-w-0 whitespace-pre-wrap break-words text-neutral-300">
             {{ staleMessage }}
           </p>
           <UButton
             color="neutral"
             variant="soft"
-            class="min-h-10 shrink-0"
+            size="sm"
+            class="relative shrink-0 rounded-xl tap-target"
             @click="reconnect"
           >
             Reconnect
