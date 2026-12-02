@@ -438,8 +438,9 @@ scope 3 (UI) are not started and not certified.
 - Presentation: the workspace is a charcoal surface (`#111`) with a darker sidebar and a
   centred 60rem chat lane. Stored assistant/tool segments with the same role are merged into
   one turn for display (`shared/chat-presentation.ts`) without touching the underlying
-  messages, so history and the live reducer stay unchanged. Each turn has an expandable
-  activity summary — "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
+  messages, so history and the live reducer stay unchanged. Activity keeps source order: each run
+  of thoughts/tools between two texts of a turn is its own group (named after its first part)
+  with an expandable summary — "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
   distinct tool names and `failed`/`stopped`/`unavailable` counts. Expanded tool/thought rows
   default to one-line previews; native `<details>` opens their full input/result or text.
   User turns sit right in rounded bubbles; assistant turns sit left on the page background,

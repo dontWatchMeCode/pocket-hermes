@@ -75,15 +75,16 @@ test('rows keep source keys across prepend, append and activity expansion', () =
   }
   const open = new Set<string>()
   assert.deepEqual(transcriptRows(conversationMessages([first]), open).map(row => [row.id, row.type]), [
-    ['group:turn-tail', 'group'], ['2:1', 'text']
+    ['group:2:0', 'group'], ['2:1', 'text'], ['group:2:2', 'group']
   ])
   open.add('2:0')
   const older: ChatMessage = { id: '1', role: 'assistant', parts: [{ type: 'reasoning', text: 'Earlier', state: 'done' }] }
   const next: ChatMessage = { id: '3', role: 'user', parts: [{ type: 'text', text: 'Next' }] }
   const rows = transcriptRows(conversationMessages([older, first, next]), open)
+  // The older part joins the first run; opening it leaves the run after the text shut.
   assert.deepEqual(rows.map(row => [row.id, row.type]), [
-    ['group:turn-before-3', 'group'], ['1:0', 'activity'], ['2:0', 'activity'],
-    ['2:2', 'activity'], ['2:1', 'text'], ['3:0', 'text']
+    ['group:1:0', 'group'], ['1:0', 'activity'], ['2:0', 'activity'],
+    ['2:1', 'text'], ['group:2:2', 'group'], ['3:0', 'text']
   ])
   assert.equal(rows[0]?.type === 'group' && rows[0].open, true)
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length)

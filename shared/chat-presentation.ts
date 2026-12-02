@@ -16,23 +16,32 @@ export type TranscriptRow
     | { id: string, type: 'activity', part: ActivityPart }
     | { id: string, type: 'text', role: ChatMessage['role'], part: TextPart }
 
-/** One row per source part, not per merged turn (one turn can contain hundreds of calls). */
+/**
+ * One row per source part, not per merged turn (one turn can contain hundreds of calls).
+ * Activity stays in source order: each run between two texts is its own group.
+ */
 export function transcriptRows(messages: DisplayMessage[], openGroups: ReadonlySet<string>): TranscriptRow[] {
   const rows: TranscriptRow[] = []
   for (const message of messages) {
-    const entries = message.parts.flatMap((part, index) => isActivityPart(part)
-      ? [{ part, key: message.keys[index]! }]
-      : [])
-    if (message.role === 'assistant' && entries.length) {
-      // Remember the group's members, not its header id: adding older pages or a new
-      // user message can rename the merged turn, but its source part keys survive.
-      const open = entries.some(entry => openGroups.has(entry.key))
-      rows.push({ id: `group:${message.id}`, type: 'group', entries, open })
-      if (open) rows.push(...entries.map(entry => ({ id: entry.key, type: 'activity' as const, part: entry.part })))
+    let run: ActivityEntry[] = []
+    const flush = () => {
+      if (!run.length) return
+      // Named after its first part and opened by its members: source part keys survive
+      // older pages joining and the live turn growing, which rename the merged turn.
+      const open = run.some(entry => openGroups.has(entry.key))
+      rows.push({ id: `group:${run[0]!.key}`, type: 'group', entries: run, open })
+      if (open) rows.push(...run.map(entry => ({ id: entry.key, type: 'activity' as const, part: entry.part })))
+      run = []
     }
     message.parts.forEach((part, index) => {
-      if (part.type === 'text') rows.push({ id: message.keys[index]!, type: 'text', role: message.role, part })
+      const key = message.keys[index]!
+      if (message.role === 'assistant' && isActivityPart(part)) run.push({ part, key })
+      else if (part.type === 'text') {
+        flush()
+        rows.push({ id: key, type: 'text', role: message.role, part })
+      }
     })
+    flush()
   }
   return rows
 }
