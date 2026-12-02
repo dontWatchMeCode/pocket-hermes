@@ -204,6 +204,14 @@ html.dark .shiki span {
   --enter-open: 100ms;
 }
 
+@theme {
+  --animate-pulse-dot: pulse-dot 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes pulse-dot {
+  from { transform: scale(0.6); opacity: 0.4; }
+}
+
 @keyframes enter-fade {
   from { opacity: 0; }
 }

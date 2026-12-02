@@ -325,14 +325,16 @@ onBeforeUnmount(() => {
         <UButton
           v-else
           type="submit"
-          :icon="sending ? 'i-lucide-loader-circle' : 'i-lucide-arrow-up'"
+          :icon="sending ? undefined : 'i-lucide-arrow-up'"
           color="neutral"
           size="sm"
+          square
           aria-label="Send"
           class="mb-0.5 rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
-          :class="sending && 'animate-spin'"
           :disabled="!canSend"
-        />
+        >
+          <LoadingDot v-if="sending" class="size-4" />
+        </UButton>
       </div>
     </div>
   </form>

@@ -140,10 +140,7 @@ function stateLabel(state: string) {
             :aria-label="stateLabel(stateOf(session.id)) || undefined"
             :title="stateLabel(stateOf(session.id)) || undefined"
           >
-            <span
-              v-if="stateOf(session.id) === 'busy'"
-              class="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white"
-            />
+            <LoadingDot v-if="stateOf(session.id) === 'busy'" class="size-3.5 text-white" />
             <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
             <UIcon v-else name="i-lucide-message-circle" class="size-3.5" />
           </span>

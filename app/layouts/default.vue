@@ -129,7 +129,7 @@ watch(() => mock.value, (on) => {
         role="status"
         aria-label="Loading"
       >
-        <UIcon name="i-lucide-loader-circle" class="size-5 motion-safe:animate-spin" />
+        <LoadingDot class="size-5" />
       </div>
     </Transition>
   </div>
