@@ -90,7 +90,7 @@ watch(() => mock.value, (on) => {
       :ui="{
         content: 'bg-(--chat-sidebar) pl-[env(safe-area-inset-left)]',
         header: 'pt-[max(1rem,env(safe-area-inset-top))]',
-        close: 'top-[max(1rem,env(safe-area-inset-top))]',
+        close: 'top-[max(1rem,env(safe-area-inset-top))] size-10 justify-center',
         body: 'pb-[max(1rem,env(safe-area-inset-bottom))]'
       }"
     >

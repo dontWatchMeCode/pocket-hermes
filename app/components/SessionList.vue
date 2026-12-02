@@ -19,9 +19,20 @@ function openSearch() {
   nextTick(() => searchInput.value?.inputRef?.focus())
 }
 
-function closeSearch() {
+const searchBar = useTemplateRef<HTMLElement>('searchBar')
+const searchButton = ref<{ $el?: HTMLElement } | null>(null)
+
+/** `refocus`: an explicit close puts focus back on the button that opened the search. */
+function closeSearch(refocus = false) {
   searchOpen.value = false
   query.value = ''
+  if (refocus) void nextTick(() => searchButton.value?.$el?.focus())
+}
+
+// Moving to the close button is not leaving the search.
+function onSearchBlur(event: FocusEvent) {
+  if (query.value || searchBar.value?.contains(event.relatedTarget as Node | null)) return
+  closeSearch()
 }
 
 const needle = computed(() => query.value.trim().toLowerCase())
@@ -85,7 +96,7 @@ function stateLabel(state: string) {
 
 <template>
   <nav class="no-scrollbar flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-2.5 pb-6" aria-label="Chats">
-    <div class="flex gap-2">
+    <div ref="searchBar" class="flex gap-2">
       <template v-if="!searchOpen">
         <UButton
           block
@@ -99,6 +110,7 @@ function stateLabel(state: string) {
           @click="emit('newChat')"
         />
         <UButton
+          ref="searchButton"
           color="neutral"
           variant="subtle"
           icon="i-lucide-search"
@@ -115,8 +127,8 @@ function stateLabel(state: string) {
         placeholder="Search chats"
         class="w-full"
         aria-label="Search chats"
-        @keydown.esc="closeSearch"
-        @blur="!query && closeSearch()"
+        @keydown.esc="closeSearch(true)"
+        @blur="onSearchBlur"
       >
         <template #trailing>
           <UButton
@@ -127,7 +139,7 @@ function stateLabel(state: string) {
             class="relative tap-target"
             aria-label="Close search"
             @mousedown.prevent
-            @click="closeSearch"
+            @click="closeSearch(true)"
           />
         </template>
       </UInput>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
-import { activitySummary, rowEntrances, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
+import { activitySummary, rowEntrances, toolPreview, toolTitle, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
 import { HistoryEdge } from '~~/shared/history-edge'
 import { NearObserver } from '~/utils/near-observer'
 
@@ -134,11 +134,28 @@ function active(row: Row) {
 }
 
 // One permanent live region: a status row inserted with its text is usually not announced.
-const replying = computed(() => props.thinking || rows.value.some(active))
+// From the source parts, so a collapsed group still counts while its tools run.
+const replying = computed(() => props.thinking || props.messages.some(message => message.parts.some(part =>
+  part.type === 'data-tool'
+    ? part.data.state === 'running'
+    : (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming')))
 const announcement = ref('')
 watch(replying, (now, before) => {
   announcement.value = now ? 'Hermes is working…' : before ? 'Reply finished' : ''
 })
+
+/** What a parked row still offers screen readers and Find while its markup is gone. */
+function plainText(row: Row) {
+  if (row.type === 'text') return row.part.text
+  if (row.type === 'activity') return row.part.type === 'reasoning'
+    ? `Thought: ${row.part.text}`
+    : `${toolTitle(row.part.data.name)} ${toolPreview(row.part.data)}`
+  if (row.type === 'group') {
+    const summary = activitySummary(row.entries.map(entry => entry.part))
+    return [summary.label, summary.names, summary.issues].filter(Boolean).join('. ')
+  }
+  return ''
+}
 
 function toggleGroup(row: Extract<TranscriptRow, { type: 'group' }>) {
   for (const entry of row.entries) {
@@ -266,6 +283,7 @@ onBeforeUnmount(() => {
         :defer="row.type === 'text' && row.role === 'assistant'"
         :active="active(row)"
         :enter="entrances.get(row.id)"
+        :text="plainText(row)"
         :data-row-key="row.id"
         :data-row-type="row.type"
         data-message

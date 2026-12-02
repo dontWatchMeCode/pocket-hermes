@@ -8,6 +8,7 @@ const emit = defineEmits<{ answer: [qid: string, value: string | null] }>()
 // carrying them into the next one.
 const picked = ref<string[]>([])
 const draft = ref('')
+const labelId = useId()
 
 function toggle(choice: string) {
   picked.value = picked.value.includes(choice)
@@ -29,11 +30,16 @@ function sendFree() {
 
 <template>
   <div class="space-y-2">
-    <p class="text-sm font-medium">
+    <p :id="labelId" class="text-sm font-medium">
       {{ question.question }}
     </p>
 
-    <div v-if="question.choices?.length && !question.multi_select" class="flex flex-wrap gap-2">
+    <div
+      v-if="question.choices?.length && !question.multi_select"
+      class="flex flex-wrap gap-2"
+      role="group"
+      :aria-labelledby="labelId"
+    >
       <UButton
         v-for="choice in question.choices"
         :key="choice"
@@ -48,7 +54,7 @@ function sendFree() {
     </div>
 
     <template v-else-if="question.choices?.length">
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap gap-2" role="group" :aria-labelledby="labelId">
         <UButton
           v-for="choice in question.choices"
           :key="choice"
@@ -57,6 +63,7 @@ function sendFree() {
           :color="picked.includes(choice) ? 'primary' : 'neutral'"
           :variant="picked.includes(choice) ? 'solid' : 'soft'"
           :icon="picked.includes(choice) ? 'i-lucide-check' : undefined"
+          :aria-pressed="picked.includes(choice)"
           @click="toggle(choice)"
         >
           {{ choice }}
@@ -67,6 +74,7 @@ function sendFree() {
         :disabled="disabled"
         class="w-full"
         placeholder="Anything else? (optional)"
+        :aria-labelledby="labelId"
         @keydown.enter.prevent="sendMulti"
       />
       <UButton
@@ -84,6 +92,7 @@ function sendFree() {
         :disabled="disabled"
         class="w-full"
         placeholder="Your answer…"
+        :aria-labelledby="labelId"
       />
       <UButton
         class="min-h-10"

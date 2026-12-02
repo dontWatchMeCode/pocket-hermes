@@ -23,11 +23,27 @@ function approvalChoices(control: ServerRequest): string[] {
   return Array.isArray(raw) ? raw.filter((choice): choice is string => ['once', 'session', 'always', 'deny'].includes(choice)) : ['once', 'deny']
 }
 
-// One key per visible question; one that disappears was most likely just answered.
+const root = useTemplateRef<HTMLElement>('root')
+// One key per visible question; one that disappears was most likely just answered. Focus
+// follows to the card's next question, and leaves the cards only when its card is gone.
 const keys = computed(() => shown.value.map(control => `${control.id}:${questions(control)[0]?.qid ?? ''}`))
 watch(keys, (next, previous) => {
   const active = document.activeElement
-  if (previous.some(key => !next.includes(key)) && (!active || active === document.body)) emit('vacated')
+  if (active && active !== document.body) return
+  const gone = previous.filter(key => !next.includes(key))
+  if (!gone.length) return
+  // Touch: a focused text field would raise the keyboard uninvited.
+  const focusable = matchMedia('(pointer: fine)').matches ? 'button:not(:disabled), input, textarea' : 'button:not(:disabled)'
+  for (const key of gone) {
+    const id = key.slice(0, key.lastIndexOf(':'))
+    const card = root.value?.querySelector<HTMLElement>(`[data-control="${CSS.escape(id)}"]`)
+    const target = card?.querySelector<HTMLElement>(focusable)
+    if (target) {
+      target.focus()
+      return
+    }
+  }
+  emit('vacated')
 }, { flush: 'post' })
 
 const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }
@@ -35,10 +51,11 @@ const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for
 
 <template>
   <!-- The live region must exist before a card lands in it, or the card is not announced. -->
-  <div aria-live="polite">
+  <div ref="root" aria-live="polite">
     <section
       v-for="control in shown"
       :key="control.id"
+      :data-control="control.id"
       class="mb-3 max-h-72 overflow-y-auto rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) p-3"
     >
       <template v-if="control.method === 'approval'">

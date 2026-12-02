@@ -10,6 +10,8 @@ const props = defineProps<{
   defer: boolean
   active: boolean
   enter?: 'open' | 'fade'
+  /** Plain text kept for screen readers and Find while the row is parked. */
+  text?: string
 }>()
 // Read once: the entrance belongs to the row's arrival, not to un-parking it later.
 const entrance = ref(props.enter)
@@ -85,6 +87,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="wrapper"
+    class="relative"
     :data-parked="!rendered"
     :class="{ 'enter-open': entrance === 'open', 'enter-fade': entrance === 'fade' }"
     :style="!rendered ? { height: `${height}px` } : !ready && height ? { minHeight: `${height}px` } : undefined"
@@ -98,6 +101,9 @@ onBeforeUnmount(() => {
       @error.capture="measure"
     >
       <slot :settled="settled" />
+    </div>
+    <div v-else-if="text" class="sr-only whitespace-pre-wrap">
+      {{ text }}
     </div>
   </div>
 </template>

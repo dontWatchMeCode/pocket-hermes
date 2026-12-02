@@ -191,7 +191,7 @@ onBeforeUnmount(() => {
 
 <template>
   <form
-    class="chat-lane sticky bottom-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
+    class="chat-lane sticky bottom-0 shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
     @submit.prevent="send"
     @dragover="onDragOver"
     @dragenter="onDragEnter"
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
           </div>
           <button
             type="button"
-            class="grid size-8 shrink-0 place-items-center rounded-lg text-(--chat-muted) hover:bg-white/10 hover:text-white"
+            class="-my-1 -mr-1 grid size-10 shrink-0 place-items-center rounded-lg text-(--chat-muted) hover:bg-white/10 hover:text-white"
             :aria-label="`Remove ${item.name}`"
             :disabled="locked"
             @click="emit('removeAttachment', item.id)"

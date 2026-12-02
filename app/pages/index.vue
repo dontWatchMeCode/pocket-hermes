@@ -61,13 +61,15 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex flex-1 flex-col items-center justify-center px-4 pb-[12vh]">
-      <UIcon name="i-lucide-orbit" class="mb-5 size-9 text-(--chat-muted)" />
+  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+    <!-- Scrolls when the keyboard or a long draft leaves too little height; short screens
+         drop the decoration so the composer keeps its room. -->
+    <div class="flex min-h-full flex-col items-center justify-center px-4 pb-[12vh] [@media(max-height:560px)]:py-4">
+      <UIcon name="i-lucide-orbit" class="mb-5 size-9 text-(--chat-muted) [@media(max-height:560px)]:hidden" />
       <h1 class="mb-2 text-2xl font-medium tracking-tight text-(--ui-text-highlighted)">
         What's on your mind?
       </h1>
-      <p class="mb-10 text-sm text-(--chat-muted)">
+      <p class="mb-10 text-sm text-(--chat-muted) [@media(max-height:560px)]:mb-4">
         A conversation with your own agent.
       </p>
       <div class="w-full">
