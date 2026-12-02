@@ -1,12 +1,36 @@
 <!-- Busy indicator: three dots stepping right. The caller sizes the square box (match the icon
-     it stands in for); the row spans its width. Reduced motion leaves three still dots. -->
+     it stands in for); the row spans its width. SVG so dots a few pixels wide stay round
+     instead of snapping to the pixel grid. Reduced motion leaves three still dots. -->
 <template>
-  <span class="grid shrink-0 place-items-center" aria-hidden="true">
-    <span class="relative aspect-23/5 w-full">
-      <span class="absolute left-0 aspect-square h-full rounded-full bg-current motion-safe:animate-ellipsis-in" />
-      <span class="absolute left-0 aspect-square h-full rounded-full bg-current motion-safe:animate-ellipsis-step" />
-      <span class="absolute left-[39.13%] aspect-square h-full rounded-full bg-current motion-safe:animate-ellipsis-step" />
-      <span class="absolute left-[78.26%] aspect-square h-full rounded-full bg-current motion-safe:animate-ellipsis-out" />
-    </span>
-  </span>
+  <svg
+    class="shrink-0"
+    viewBox="0 -9 23 23"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <circle
+      class="origin-center transform-fill motion-safe:animate-ellipsis-in"
+      cx="2.5"
+      cy="2.5"
+      r="2.5"
+    />
+    <circle
+      class="transform-fill motion-safe:animate-ellipsis-step"
+      cx="2.5"
+      cy="2.5"
+      r="2.5"
+    />
+    <circle
+      class="transform-fill motion-safe:animate-ellipsis-step"
+      cx="11.5"
+      cy="2.5"
+      r="2.5"
+    />
+    <circle
+      class="origin-center transform-fill motion-safe:animate-ellipsis-out"
+      cx="20.5"
+      cy="2.5"
+      r="2.5"
+    />
+  </svg>
 </template>
