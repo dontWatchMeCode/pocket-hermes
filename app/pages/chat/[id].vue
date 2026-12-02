@@ -533,8 +533,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- The transcript is stale while the socket is down: fade it and float the status
-           bar over its lower edge, just above the composer. On phones it stops short of the
-           info button's column, so Reconnect is never under it. -->
+           bar over its lower edge, just above the composer. -->
       <!-- Live regions must exist before their text changes, or nothing is announced. -->
       <p class="sr-only" role="status">
         {{ loadingShown ? 'Loading conversation…' : stale ? staleMessage : '' }}
@@ -542,7 +541,7 @@ onBeforeUnmount(() => {
 
       <div
         v-if="stale && !loadingShown"
-        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2 max-sm:pr-[3.5rem]"
+        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
       >
         <!-- Shrinks to the message, so a short one stays a one-line pill; a long error wraps
              up to the cap with the dot and button centred against it. -->
@@ -572,16 +571,6 @@ onBeforeUnmount(() => {
         Loading conversation…
       </div>
     </div>
-
-    <!-- A near-zero-height flex item above the band: the button hangs into the transcript's bottom
-         padding, so it never covers a card or the composer and rides up with either. -->
-    <ChatInfoButton
-      class="z-20 -mt-10 mr-3 mb-1 self-end sm:mr-6"
-      :title="title"
-      :model="model"
-      :mock="mock"
-      @toggle-mock="toggleMock"
-    />
 
     <!-- One height budget below the transcript, which keeps at least a quarter of the screen:
          this band and the composer's lists shrink and scroll; the input row never does. -->
@@ -733,5 +722,16 @@ onBeforeUnmount(() => {
       @add-files="addAttachments"
       @remove-attachment="dropAttachment"
     />
+
+    <!-- Fixed to the viewport's top right: in the phone header's empty right side, over the
+         transcript's top corner on desktop. Rows scroll under it like under any floating button. -->
+    <div class="fixed top-[max(0.5rem,env(safe-area-inset-top))] right-[calc(0.75rem+env(safe-area-inset-right))] z-20 sm:right-[calc(1.5rem+env(safe-area-inset-right))] md:top-3">
+      <ChatInfoButton
+        :title="title"
+        :model="model"
+        :mock="mock"
+        @toggle-mock="toggleMock"
+      />
+    </div>
   </div>
 </template>

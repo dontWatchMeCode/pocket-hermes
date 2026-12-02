@@ -87,8 +87,8 @@ newer recovery races are harness-tested only):
 - `?mock=1` on any chat opens the mock transcript (`app/utils/mock-chat.ts`): fixtures for
   markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
   a "Simulate working" toggle that drives the composer and the sidebar indicator without a gateway
-  turn. The chat page's floating info button (bottom right, above the composer) opens upwards
-  with the chat's name, its model and the mock toggle; opening mock suspends the shared socket
+  turn. The chat page's floating info button (fixed, top right of the viewport) opens with
+  the chat's name, its model and the mock toggle; opening mock suspends the shared socket
   (no dialing, heartbeat or reconnect), skips the sessions fetch and the activity poll, and
   closing it — by that toggle, the back button or a fresh URL — re-arms all three.
 - Attachments: the paperclip, a paste or a drop queues up to four files (16 MiB each) as chips

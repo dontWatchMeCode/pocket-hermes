@@ -10,7 +10,7 @@ const emit = defineEmits<{ toggleMock: [] }>()
 </script>
 
 <template>
-  <UPopover :content="{ side: 'top', align: 'end' }" arrow>
+  <UPopover :content="{ side: 'bottom', align: 'end' }" arrow>
     <UButton
       icon="i-lucide-info"
       color="neutral"
@@ -29,15 +29,15 @@ const emit = defineEmits<{ toggleMock: [] }>()
       <div class="w-64 p-1.5">
         <dl class="px-2">
           <dt class="text-[11px] font-semibold tracking-wider text-(--chat-muted) uppercase">
-            Chat
+            Title
           </dt>
-          <dd class="truncate text-sm text-neutral-200" :title="title">
+          <dd class="break-words text-sm text-neutral-200">
             {{ title }}
           </dd>
           <dt class="mt-2 text-[11px] font-semibold tracking-wider text-(--chat-muted) uppercase">
             Model
           </dt>
-          <dd class="truncate text-sm text-neutral-200">
+          <dd class="break-words text-sm text-neutral-200">
             {{ mock ? 'mock' : model }}
           </dd>
         </dl>
