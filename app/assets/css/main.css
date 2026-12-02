@@ -200,7 +200,7 @@ html.dark .shiki span {
 /* Entrances stay short: they hide a settle, they are not decoration. Opacity only for
    anything the scroll hold is anchoring, so it never moves layout. */
 :root {
-  --enter-fade: 50ms;
+  --enter-fade: 200ms;
   --enter-open: 100ms;
 }
 
