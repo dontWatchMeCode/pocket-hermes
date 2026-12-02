@@ -258,7 +258,7 @@ onBeforeUnmount(() => {
     <p class="sr-only" role="status">
       {{ announcement }}
     </p>
-    <div ref="content" class="chat-lane py-5 text-[15px] leading-6" :class="revealed ? 'enter-fade' : 'opacity-0'">
+    <div ref="content" class="chat-lane py-3 text-sm leading-normal" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="row in rows"
         :key="row.id"
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
             @update:open="toggleDetail(row.id, $event)"
           />
         </div>
-        <div v-else-if="row.type === 'text'" class="flex min-w-0 pb-5" :class="row.role === 'user' ? 'justify-end' : ''">
+        <div v-else-if="row.type === 'text'" class="flex min-w-0 pb-3" :class="row.role === 'user' ? 'justify-end' : ''">
           <div class="chat-bubble" :class="row.role === 'user' ? 'chat-bubble-user max-w-[88%] sm:max-w-[78%]' : 'chat-bubble-assistant'">
             <Suspense v-if="row.role === 'assistant'" @resolve="settled(); markdownReady()">
               <ChatComark
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
         </div>
-        <div v-else class="flex items-center gap-2 px-1 pb-5 text-sm text-(--chat-muted)">
+        <div v-else class="flex items-center gap-2 px-1 pb-3 text-sm text-(--chat-muted)">
           <LoadingIndicator class="size-4" />
           Working…
         </div>
