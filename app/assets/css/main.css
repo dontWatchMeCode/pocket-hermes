@@ -96,9 +96,11 @@ html.dark .shiki span {
   overflow-wrap: anywhere;
 }
 
+/* Assistant text sits on the page itself: no panel, so it lines up with the activity rows. */
 @utility chat-bubble-assistant {
   max-width: 100%;
-  background: var(--chat-panel);
+  padding: 0;
+  border-radius: 0;
 }
 
 @utility chat-bubble-user {

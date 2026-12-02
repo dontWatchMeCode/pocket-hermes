@@ -442,7 +442,8 @@ scope 3 (UI) are not started and not certified.
   activity summary — "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
   distinct tool names and `failed`/`stopped`/`unavailable` counts. Expanded tool/thought rows
   default to one-line previews; native `<details>` opens their full input/result or text.
-  Source text parts render in rounded bubbles; user turns sit right, assistant turns left.
+  User turns sit right in rounded bubbles; assistant turns sit left on the page background,
+  aligned with the activity rows, with no panel of their own.
   Bubble text is 15px/1.5 with 8px × 12px padding and 12px between bubbles; inside a bubble
   Nuxt UI's prose margins are stripped for one rhythm (blocks 8px apart, 16px above a
   heading, list items tight, code and tables 14px) so a reply reads as conversation.
