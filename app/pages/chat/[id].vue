@@ -594,7 +594,7 @@ onBeforeUnmount(() => {
 
     <!-- Cards and notices share one capped, scrollable band: however many stack up, the
          transcript keeps a share of the screen and the composer stays on it. -->
-    <div class="chat-lane max-h-[calc(var(--app-height)*0.4)] shrink-0 overflow-y-auto overscroll-contain px-3 sm:px-6">
+    <div class="chat-lane max-h-[calc(var(--app-height)*0.3)] shrink-0 overflow-y-auto overscroll-contain px-3 sm:px-6">
       <div
         v-if="!mock && recovering"
         class="pb-2 text-sm text-neutral-400"

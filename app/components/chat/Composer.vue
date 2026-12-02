@@ -54,7 +54,8 @@ function resize() {
   const el = textarea.value
   if (!el) return
   el.style.height = 'auto'
-  el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+  // CSS `max-height` caps it (a share of the visible height, so the keyboard shrinks it too).
+  el.style.height = `${el.scrollHeight}px`
 }
 
 watch(modelValue, () => nextTick(resize))
@@ -206,7 +207,7 @@ onBeforeUnmount(() => {
         v-if="suggestionsOpen || suggestionsLoading"
         id="composer-suggestions"
         ref="suggestionList"
-        class="max-h-56 overflow-y-auto border-b border-(--ui-border) pb-1"
+        class="max-h-[min(14rem,calc(var(--app-height)*0.25))] overflow-y-auto border-b border-(--ui-border) pb-1"
         role="listbox"
         aria-label="Completions"
         :aria-busy="suggestionsLoading"
@@ -236,7 +237,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Chips stay above the text so the input never jumps when a file is added. -->
-      <div v-if="chips.length" class="flex flex-wrap gap-1.5 pt-0.5" data-testid="composer-attachments">
+      <div v-if="chips.length" class="flex max-h-[calc(var(--app-height)*0.15)] flex-wrap gap-1.5 overflow-y-auto pt-0.5" data-testid="composer-attachments">
         <div
           v-for="item in chips"
           :key="item.id"
@@ -309,7 +310,7 @@ onBeforeUnmount(() => {
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"
-          class="max-h-[200px] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none transition-opacity placeholder:text-neutral-400"
+          class="max-h-[min(200px,calc(var(--app-height)*0.25))] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none transition-opacity placeholder:text-neutral-400"
           :class="locked && 'opacity-60'"
           data-testid="composer-input"
           @keyup="onKeyup"
@@ -321,7 +322,7 @@ onBeforeUnmount(() => {
         />
 
         <UButton
-          v-if="busy"
+          v-if="busy && !commandLine"
           icon="i-lucide-square"
           color="neutral"
           variant="solid"

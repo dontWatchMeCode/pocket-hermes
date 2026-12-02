@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ChatMessage } from '../shared/chat.ts'
-import { activitySummary, conversationMessages, isActivityPart, oneLine, rowEntrances, toolPreview, toolTitle, transcriptRows } from '../shared/chat-presentation.ts'
+import { activitySummary, conversationMessages, isActivityPart, markdownToPlain, oneLine, rowEntrances, toolPreview, toolTitle, transcriptRows } from '../shared/chat-presentation.ts'
 
 test('stored assistant segments form one turn without changing transport/history messages', () => {
   const messages: ChatMessage[] = [
@@ -117,4 +117,11 @@ test('new rows fade in above what is shown, open below it, and stay still in bet
   assert.deepEqual(entrances(['g', 'a'], ['g', 'g:0', 'g:1', 'a']), {})
   assert.deepEqual(entrances(['a'], ['a', 'working']), { working: 'open' })
   assert.deepEqual(entrances([], ['a']), {})
+})
+
+test('a parked reply reads as text, not Markdown syntax', () => {
+  assert.equal(
+    markdownToPlain('# Title\n\nSee **the [docs](https://x.dev)** and `run()`.\n\n- one\n2. two\n> quoted\n```ts\ncode\n```\n![chart](a.png)'),
+    'Title\n\nSee the docs and run().\n\none\ntwo\nquoted\n\ncode\n\nchart'
+  )
 })

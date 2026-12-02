@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
-import { activitySummary, rowEntrances, toolPreview, toolTitle, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
+import { activitySummary, markdownToPlain, rowEntrances, toolPreview, toolTitle, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
 import { HistoryEdge } from '~~/shared/history-edge'
 import { NearObserver } from '~/utils/near-observer'
 
@@ -146,7 +146,7 @@ watch(replying, (now, before) => {
 
 /** What a parked row still offers screen readers and Find while its markup is gone. */
 function plainText(row: Row) {
-  if (row.type === 'text') return row.part.text
+  if (row.type === 'text') return row.role === 'assistant' ? markdownToPlain(row.part.text) : row.part.text
   if (row.type === 'activity') return row.part.type === 'reasoning'
     ? `Thought: ${row.part.text}`
     : `${toolTitle(row.part.data.name)} ${toolPreview(row.part.data)}`
