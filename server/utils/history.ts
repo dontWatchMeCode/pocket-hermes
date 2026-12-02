@@ -12,6 +12,7 @@ export function historyPage(id: string, rows: HermesMessage[], offset: number) {
     if (row.role === 'tool') {
       let paired = false
       for (const message of [...messages].reverse()) {
+        if (message.role === 'user') break
         const part = message.parts.find(part => part.type === 'data-tool' && part.data.callId === row.tool_call_id && !Object.hasOwn(part.data, 'output'))
         if (part?.type === 'data-tool') {
           part.data = { ...part.data, output: row.content, state: toolFailed(row.content) ? 'failed' : 'completed' }
@@ -22,7 +23,7 @@ export function historyPage(id: string, rows: HermesMessage[], offset: number) {
       // A raw-row page may start with the result of a call on the previous page.
       if (!paired && row.content?.trim() && row.tool_name) messages.push({
         id: String(row.id), role: 'assistant', parts: [{ type: 'data-tool', data: {
-          callId: row.tool_call_id ?? String(row.id), name: row.tool_name, label: row.tool_name,
+          callId: row.tool_call_id ?? String(row.id), name: row.tool_name, label: 'Unpaired result',
           output: row.content, state: toolFailed(row.content) ? 'failed' : 'completed'
         } }]
       })
@@ -43,6 +44,7 @@ export function historyPage(id: string, rows: HermesMessage[], offset: number) {
     id,
     messages,
     latestId: rows.length ? Math.max(...rows.map(row => row.id)) : null,
+    oldestId: rows.length ? Math.min(...rows.map(row => row.id)) : null,
     nextOffset: rows.length === HISTORY_PAGE_SIZE ? offset + rows.length : null
   }
 }

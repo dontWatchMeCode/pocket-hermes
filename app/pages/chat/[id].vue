@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
-import { prependPage, type HistoryPage } from '~~/shared/chat'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
@@ -40,11 +39,7 @@ async function dropAttachment(id: string) {
   removeAttachment(id)
 }
 const transcript = useTemplateRef<{ toBottom: () => Promise<void> }>('transcript')
-const nextOffset = ref<number | null>(null)
-const loadingOlder = ref(false)
-const olderError = ref(false)
-let historyBoundary: number | null = null
-const { messages, status, error, historyPending, historyError, page: data, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 
 const {
   open: suggestionsOpen,
@@ -276,13 +271,7 @@ const hasContent = computed(() =>
 
 // One loading state on first open: history fetch and gateway attach run together and both
 // end in the same spinner, instead of stacking two status lines above the composer.
-const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || !ready.value || pending.value.id === id))
-
-watch(data, (page) => {
-  if (mock.value || !page) return
-  nextOffset.value = page.nextOffset
-  historyBoundary = page.latestId
-}, { immediate: true })
+const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || (!ready.value && !recovering.value) || pending.value.id === id))
 
 const busy = computed(() => viewStatus.value === 'submitted' || viewStatus.value === 'streaming')
 const canLoadOlder = computed(() => !mock.value && nextOffset.value !== null
@@ -306,27 +295,6 @@ const thinking = computed(() => {
 // The transcript is on screen but the socket is not attached: fade it, float the bar.
 // In mock mode a toggle drives the same state so it can be checked without killing anything.
 const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.value)
-
-/**
- * Endless scroll upward. Offsets count from the newest row, so rows stored meanwhile only
- * make the next page overlap (deduplicated by id); the boundary drops rows that the live
- * transcript already shows under a local id.
- */
-async function loadOlder() {
-  if (!canLoadOlder.value) return
-  loadingOlder.value = true
-  try {
-    const page = await $fetch<HistoryPage>(`/api/sessions/${id}/messages`, {
-      query: { offset: nextOffset.value }
-    })
-    messages.value = prependPage(page.messages, messages.value, historyBoundary)
-    nextOffset.value = page.nextOffset
-  } catch {
-    olderError.value = true
-  } finally {
-    loadingOlder.value = false
-  }
-}
 
 function retryOlder() {
   olderError.value = false
@@ -550,8 +518,8 @@ onBeforeUnmount(() => {
       >
         <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
           <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
-            Could not load this conversation — the gateway did not answer.
-            <button type="button" class="underline" @click="retry">
+            {{ historyError.message }}
+            <button type="button" class="underline" @click="checkRecovery">
               Retry
             </button>
           </div>
@@ -604,14 +572,50 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="chat-lane px-3 sm:px-6">
+      <div
+        v-if="!mock && recovering"
+        class="pb-2 text-sm text-neutral-400"
+        role="status"
+        aria-live="polite"
+      >
+        <p>Recovering current reply… Showing saved messages until it finishes.</p>
+        <p v-if="recoveryActivity">
+          {{ recoveryActivity }}
+        </p>
+        <p v-if="queued">
+          A message is queued.
+        </p>
+        <button type="button" class="underline" @click="checkRecovery">
+          Check again
+        </button>
+      </div>
       <ChatGatewayControls
         :controls="viewControls"
         :disabled="(readonly && !mock) || (mock ? mockDisconnected : !attached) || answering"
         @approve="onApprove"
         @answer="onAnswer"
       />
+      <details
+        v-for="reply in mock ? [] : unsavedReplies"
+        :key="reply.id"
+        class="mb-2 rounded-xl border border-amber-500/30 p-3 text-sm"
+      >
+        <summary class="cursor-pointer text-amber-400">
+          Received reply not confirmed in saved history
+        </summary>
+        <pre class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words">{{ reply.text }}</pre>
+        <button type="button" class="mt-2 underline" @click="dismissReply(reply.id)">
+          Dismiss received reply
+        </button>
+      </details>
       <p v-if="!mock && error && !stale && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }}
+      </p>
+      <p v-if="!mock && historyError && hasContent" class="pb-2 text-sm text-(--ui-error)" role="alert">
+        {{ historyError.message }}
+        <button type="button" class="underline" @click="checkRecovery">
+          Retry saved history
+        </button>
       </p>
       <p v-if="attachmentError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ attachmentError }}
@@ -637,7 +641,7 @@ onBeforeUnmount(() => {
         <pre class="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-neutral-300">{{ commandOutput.text }}</pre>
       </div>
       <p v-if="!mock && (uncertain || uncertainPrompt)" class="pb-2 text-sm text-amber-400" role="status">
-        A previous submission could not be confirmed. Check history before sending it again.
+        A previous submission could not be confirmed. Check history, then copy it to the draft or dismiss this notice to send again.
         <button
           v-if="uncertainPrompt"
           type="button"
@@ -696,7 +700,7 @@ onBeforeUnmount(() => {
       v-model="input"
       :placeholder="readonly && !mock ? 'Read-only mode — sending is disabled' : undefined"
       :status="viewStatus"
-      :disabled="(readonly && !mock) || (mock ? mockDisconnected : !ready)"
+      :disabled="(readonly && !mock) || (mock ? mockDisconnected : (!attached || (!ready && !recovering)))"
       :sending="!mock && sending"
       :attachments="attachments"
       :can-attach="!readonly || mock"

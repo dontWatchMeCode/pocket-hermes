@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { ChatMessage } from '../shared/chat.ts'
 import { JsonRpcRequestChannel } from '../third_party/hermes/json-rpc-channel.ts'
 import { gatewayAuthenticator } from '../server/utils/gateway-auth.ts'
 import { gatewayRequest } from '../server/utils/gateway-policy.ts'
 import { hostAllowed, originAllowed } from '../server/utils/host.ts'
-import { applyGatewayEvent, reopenRunningCalls, resumeTurn, transcriptState } from '../shared/gateway-transcript.ts'
+import { applyGatewayEvent, transcriptState } from '../shared/gateway-transcript.ts'
 
 test('Desktop channel advertises interactive requests and correlates RPC replies', async () => {
   const sent: Record<string, unknown>[] = []
@@ -177,12 +178,10 @@ test('a null delta is a segment boundary', () => {
 })
 
 test('a reattached turn finishes its stored running call instead of duplicating it', () => {
-  const stored = reopenRunningCalls([
+  const stored: ChatMessage[] = [
     { id: '1', role: 'user', parts: [{ type: 'text', text: 'Go' }] },
     { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'unavailable' } }] }
-  ])
-  const call = stored[1]!.parts[0]
-  assert.equal(call?.type === 'data-tool' && call.data.state, 'running')
+  ]
   let state = applyGatewayEvent(transcriptState(stored), { type: 'message.start' })
   state = applyGatewayEvent(state, { type: 'tool.complete', payload: { tool_id: 'c1', name: 'terminal', result: 'one' } })
   const tools = state.messages.flatMap(message => message.parts.filter(part => part.type === 'data-tool'))
@@ -192,68 +191,55 @@ test('a reattached turn finishes its stored running call instead of duplicating 
 
 const texts = (state: ReturnType<typeof transcriptState>) => state.messages.flatMap(message => message.parts.flatMap(part => part.type === 'text' ? [`${message.role}:${part.text}`] : []))
 
-test('resuming a running turn does not repeat its stored prompt or commentary', () => {
-  // Hermes stores the prompt at submit and each finished row as it goes; the snapshot's
-  // assistant text accumulates the whole turn.
-  const state = resumeTurn(transcriptState([
-    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Check the logs' }] },
-    { id: '2', role: 'assistant', parts: [
-      { type: 'text', text: 'Looking at the logs first.', state: 'done' },
-      { type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'unavailable' } }
-    ] }
-  ]), 'runtime', { user: 'Check the logs', assistant: 'Looking at the logs first.The error is in' })
-  assert.deepEqual(texts(state), ['user:Check the logs', 'assistant:Looking at the logs first.', 'assistant:The error is in'])
-  const call = state.messages[1]!.parts[1]
-  assert.equal(call?.type === 'data-tool' && call.data.state, 'running')
-  assert.equal(state.status, 'streaming')
-})
-
-test('resuming a turn whose prompt history lacks adds it once', () => {
-  const state = resumeTurn(transcriptState([
-    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Earlier' }] },
-    { id: '2', role: 'assistant', parts: [{ type: 'text', text: 'Answer', state: 'done' }] }
-  ]), 'runtime', { user: 'Next', assistant: 'Answer' })
-  assert.deepEqual(texts(state), ['user:Earlier', 'assistant:Answer', 'user:Next', 'assistant:Answer'])
-})
-
-test('frames buffered while history loaded do not repeat rows it already stored', () => {
-  // The turn finished during the history fetch: its call and final row are stored.
-  let state = resumeTurn(transcriptState([
-    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Go' }] },
-    { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'unavailable' } }] },
-    { id: '4', role: 'assistant', parts: [{ type: 'text', text: 'Done.', state: 'done' }] }
-  ]), 'runtime', { user: 'Go', assistant: 'Done.' })
-  state = applyGatewayEvent(state, { type: 'tool.start', session_id: 'runtime', payload: { tool_id: 'c1', name: 'terminal' } })
-  state = applyGatewayEvent(state, { type: 'message.complete', session_id: 'runtime', payload: { text: 'Done.' } })
-  assert.deepEqual(texts(state), ['user:Go', 'assistant:Done.'])
-  assert.equal(state.messages.flatMap(message => message.parts.filter(part => part.type === 'data-tool')).length, 1)
-  assert.equal(state.status, 'ready')
-})
-
-test('the final text of a resumed segment replaces the snapshot and the deltas after it', () => {
-  const resumed = resumeTurn(transcriptState([
-    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Go' }] }
-  ]), 'runtime', { user: 'Go', assistant: 'The error is in' })
-  const streamed = applyGatewayEvent(resumed, { type: 'message.delta', session_id: 'runtime', payload: { text: ' the config.', offset: 15, segment: 0 } })
-  for (const state of [resumed, streamed]) {
-    const done = applyGatewayEvent(state, { type: 'message.complete', session_id: 'runtime', payload: { text: 'The error is in the config.' } })
-    assert.deepEqual(texts(done), ['user:Go', 'assistant:The error is in the config.'])
-  }
-  // A tool after the snapshot ends that segment: the final text is a segment of its own.
-  let tooled = applyGatewayEvent(resumed, { type: 'tool.start', session_id: 'runtime', payload: { tool_id: 'c9', name: 'terminal' } })
-  tooled = applyGatewayEvent(tooled, { type: 'message.complete', session_id: 'runtime', payload: { text: 'Fixed.' } })
-  assert.deepEqual(texts(tooled), ['user:Go', 'assistant:The error is in', 'assistant:Fixed.'])
-})
-
-test('without a stored or live prompt, resume does not cut the snapshot against older turns', () => {
-  const state = resumeTurn(transcriptState([
-    { id: '2', role: 'assistant', parts: [{ type: 'text', text: 'OK', state: 'done' }] }
-  ]), 'runtime', { assistant: 'OK, checking' })
-  assert.deepEqual(texts(state), ['assistant:OK', 'assistant:OK, checking'])
-})
-
 test('a final text the live turn never streamed is still shown', () => {
   let state = applyGatewayEvent(transcriptState([{ id: 'local-1', role: 'user', parts: [{ type: 'text', text: 'Go' }] }]), { type: 'message.start' })
   state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Done.' } })
   assert.deepEqual(texts(state), ['user:Go', 'assistant:Done.'])
 })
+
+const user = (id: string, text: string): ChatMessage => ({ id, role: 'user', parts: [{ type: 'text', text }] })
+const call = (id: string, callId = 'c1'): ChatMessage => ({ id, role: 'assistant', parts: [{ type: 'data-tool', data: { callId, name: 'terminal', label: 'terminal', state: 'unavailable' } }] })
+const tools = (state: ReturnType<typeof transcriptState>) => state.messages.flatMap(message => message.parts.flatMap(part => part.type === 'data-tool' ? [`${message.id}:${part.data.state}`] : []))
+
+test('a call id repeated from an earlier turn completes the new call, not the old row', () => {
+  let state = applyGatewayEvent(transcriptState([user('1', 'old'), call('2'), user('3', 'new')]), { type: 'message.start' })
+  state = applyGatewayEvent(state, { type: 'tool.complete', payload: { tool_id: 'c1', result: 'new result' } })
+  assert.equal(tools(state)[0], '2:unavailable')
+  assert.equal(tools(state).length, 2)
+})
+
+test('a failed turn does not swallow the next turn into its bubble', () => {
+  let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'Half' } })
+  state = applyGatewayEvent(state, { type: 'error', payload: { message: 'boom' } })
+  state = applyGatewayEvent({ ...state, messages: [...state.messages, user('local-1', 'again')] }, { type: 'message.delta', payload: { text: 'Fresh' } })
+  assert.deepEqual(texts(state), ['assistant:Half', 'user:again', 'assistant:Fresh'])
+})
+
+for (const stored of [false, true]) {
+  test(`completed ${stored ? 'stored' : 'live'} tool frames are idempotent`, () => {
+    let state = stored
+      ? transcriptState([user('1', 'Go'), { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'completed', output: 'ok' } }] }])
+      : applyGatewayEvent(transcriptState([user('local-1', 'Go')]), { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+    for (let index = 0; index < 2; index++) state = applyGatewayEvent(state, { type: 'tool.complete', payload: { tool_id: 'c1', result: 'ok' } })
+    assert.equal(tools(state).length, 1)
+  })
+}
+
+test('completed stored start/completion replay preserves an idle status', () => {
+  const completed: ChatMessage = { id: '2', role: 'assistant', parts: [{ type: 'data-tool', data: { callId: 'c1', name: 'terminal', label: 'terminal', state: 'completed', output: 'ok' } }] }
+  for (const type of ['tool.start', 'tool.complete'] as const) {
+    const state = applyGatewayEvent(transcriptState([user('1', 'Go'), completed]), { type, payload: { tool_id: 'c1', result: 'ok' } })
+    assert.equal(state.status, 'ready')
+    assert.equal(tools(state).length, 1)
+  }
+})
+for (const final of ['Hello', 'A wholly rewritten final']) {
+  test(`authoritative transformed final ${JSON.stringify(final)} replaces only the final live segment`, () => {
+    let state = applyGatewayEvent(transcriptState(), { type: 'message.delta', payload: { text: 'Earlier commentary' } })
+    state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: 'new', name: 'terminal' } })
+    state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Hello world' } })
+    state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: final, response_transformed: true } })
+    assert.deepEqual(texts(state), ['assistant:Earlier commentary', `assistant:${final}`])
+    assert.equal(tools(state).length, 1)
+  })
+}

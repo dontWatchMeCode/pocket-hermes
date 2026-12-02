@@ -3,12 +3,13 @@ import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
-import { applyGatewayEvent, closeOpenParts, resumeTurn, transcriptState } from '~~/shared/gateway-transcript'
-import { isStoredId, type ChatMessage, type HistoryPage } from '~~/shared/chat'
+import { applyGatewayEvent, closeOpenParts, isTurnActivity, transcriptState } from '~~/shared/gateway-transcript'
+import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { latestStoredId, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
+import { cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
-import { cachedHistory, fetchHistory } from './useHistoryCache'
+import { cachedHistory, fetchHistory, fetchHistoryPage } from './useHistoryCache'
 import { setSessionActivity } from './useActiveSessions'
 
 /** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
@@ -45,6 +46,17 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   // prevents a second send while a large file is still crossing the socket.
   const sending = ref(false)
   const page = shallowRef<HistoryPage | undefined>(seed)
+  // Where the next older history page starts; reattaching keeps the pages already loaded.
+  const nextOffset = ref<number | null>(seed?.nextOffset ?? null)
+  const loadingOlder = ref(false)
+  const olderError = ref(false)
+  const recovering = ref(false)
+  const recoveryActivity = ref('')
+  const queued = ref(false)
+  const receivedReplies = ref<Array<{ id: string, text: string, rowId: number | null, after: number, liveId: string | null }>>([])
+  const unsavedReplies = computed(() => receivedReplies.value.filter(reply => !reply.liveId || !messages.value.some(message => message.id === reply.liveId)))
+  const confirmedReplyRows = new Set<string>()
+  const seenReplies = new Set<string>()
   // Attached and the resume snapshot applied: the first moment `sendMessage` accepts a turn.
   const ready = computed(() => attached.value && !hydrating.value)
   let runtimeId: string | undefined
@@ -52,13 +64,22 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   // and attaching must wait for it even though `runtimeId` is cleared meanwhile.
   let replayId: string | undefined
   let interruptTimer: ReturnType<typeof setTimeout> | undefined
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let runtimeGeneration = 0
+  let recoveryError: Error | undefined
+  let turnGeneration = 0
   let disposed = false
   let attaching = false
+  let repairingHistory = false
+  let resuming = false
   const hydrating = ref(true)
   let started = false
   let attachGeneration = 0
   let pendingAttach = false
   let buffered: Parameters<typeof applyGatewayEvent>[1][] = []
+  // Requests that arrived before the resume named this chat's runtime (the resume answer
+  // re-delivers its open requests before it resolves): kept or declined once it does.
+  let held: ServerRequest[] = []
   let unsubscribe = () => {}
   const pendingKey = `hermes-pending-${id}`
 
@@ -66,7 +87,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function showPending(record: PendingPrompt | null, confirmed = false) {
     uncertainPrompt.value = record && !confirmed ? record.text : ''
     // A file-only turn has no text to copy, but its outcome still matters.
-    uncertain.value = Boolean(record && !confirmed && !record.text && record.attached)
+    uncertain.value = Boolean(record && !confirmed && !record.text)
   }
 
   /** The turn was acknowledged, or the reader took the text: nothing is left to offer. */
@@ -75,104 +96,243 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     showPending(null)
   }
 
-  async function loadHistory() {
-    try {
-      const result = await fetchHistory(id)
-      if (disposed) return
-      const boundary = result.messages.length ? Math.min(...result.messages.map(message => Number(message.id))) : Infinity
-      const older = messages.value.filter(message => isStoredId(message.id) && Number(message.id) < boundary)
-      state.value = transcriptState([...older, ...result.messages])
-      page.value = result
-      historyError.value = undefined
-    } catch {
-      if (disposed) return
-      historyError.value = new Error('Could not load conversation history')
-    } finally { historyPending.value = false }
+  function confirmPending(live: (string | null | undefined)[] = []) {
+    // A submission still waiting for its ACK settles itself.
+    if (sending.value) return
+    const record = parsePendingPrompt(sessionStorage.getItem(pendingKey))
+    const confirmed = !record || pendingConfirmed(record, messages.value, live)
+    showPending(record, confirmed)
+    if (confirmed) sessionStorage.removeItem(pendingKey)
   }
 
-  /** Events that arrived while the snapshot was being rebuilt, applied in order afterwards. */
-  function flushBuffer() {
-    const pending = buffered
-    buffered = []
-    for (const event of pending) apply(event)
+  function rememberReply(event: Parameters<typeof applyGatewayEvent>[1]) {
+    const payload = event.payload as { text?: unknown, persisted_turn?: { final_assistant_row_id?: number } } | undefined
+    if (event.type !== 'message.complete' || typeof payload?.text !== 'string' || !payload.text.trim()) return
+    const row = payload.persisted_turn?.final_assistant_row_id
+    const rowId = typeof row === 'number' && Number.isSafeInteger(row) && row > 0 ? row : null
+    const key = rowId !== null
+      ? `row:${id}:${rowId}`
+      : event.seq !== undefined ? `event:${event.session_id}:${event.replay_epoch ?? event.replayEpoch ?? runtimeGeneration}:${event.seq}` : randomId()
+    if (seenReplies.has(key)) return
+    seenReplies.add(key)
+    receivedReplies.value.push({ id: key, text: payload.text, rowId, after: latestStoredId(messages.value), liveId: null })
+    return key
+  }
+
+  function dismissReply(id: string) {
+    receivedReplies.value = receivedReplies.value.filter(reply => reply.id !== id)
+  }
+
+  function confirmReplies(saved: ChatMessage[]) {
+    const confirmed = new Set<string>()
+    // Explicit row identity wins over legacy body matching. Every saved row can confirm
+    // only one received reply, even across subsequent history reads.
+    const pending = [...receivedReplies.value].sort((a, b) => Number(a.rowId === null) - Number(b.rowId === null))
+    for (const reply of pending) {
+      const stored = saved.find(message => message.role === 'assistant' && isStoredId(message.id)
+        && !confirmedReplyRows.has(message.id)
+        && (reply.rowId === null ? Number(message.id) > reply.after : message.id === String(reply.rowId))
+        && message.parts.some(part => part.type === 'text' && part.text.trim() === reply.text.trim()))
+      if (!stored) continue
+      confirmedReplyRows.add(stored.id)
+      confirmed.add(reply.id)
+    }
+    receivedReplies.value = receivedReplies.value.filter(reply => !confirmed.has(reply.id))
+  }
+
+  function scheduleRecovery() {
+    if (!started || disposed || !attached.value || (!recovering.value && !historyError.value) || recoveryTimer) return
+    // Completion can be lost without a socket close. Recheck status, never assume idle.
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined
+      void checkRecovery()
+    }, 5_000)
+  }
+
+  async function checkRecovery() {
+    if (!started || disposed) return
+    if (!attached.value || recovering.value) return attach()
+    // History repair must not retire an optimistic prompt, attachment staging or live
+    // local stream. The next check can run after that work settles.
+    if (sending.value || ['submitted', 'streaming'].includes(status.value) || loadingOlder.value) {
+      scheduleRecovery()
+      return
+    }
+    if (attaching || hydrating.value || repairingHistory) return
+    const generation = attachGeneration
+    const turn = turnGeneration
+    const runtime = runtimeId
+    const base = page.value
+    const current = () => started && !disposed && attached.value && runtime === runtimeId
+      && generation === attachGeneration && turn === turnGeneration && base === page.value
+      && !attaching && !hydrating.value && !recovering.value && !sending.value
+      && !loadingOlder.value && !['submitted', 'streaming'].includes(status.value)
+    repairingHistory = true
+    try {
+      // Speculative reads must not update the shared cache before the validity guard.
+      const result = await fetchHistoryPage(id)
+      if (!current()) return
+      const merged = mergeNewestPage(messages.value, result, page.value ? nextOffset.value : undefined)
+      messages.value = merged.messages
+      nextOffset.value = merged.nextOffset
+      page.value = result
+      confirmReplies(merged.messages)
+      confirmPending()
+      historyError.value = undefined
+    } catch {
+      if (current()) historyError.value = new Error('Could not refresh saved messages')
+    } finally {
+      repairingHistory = false
+      scheduleRecovery()
+    }
+  }
+
+  async function loadOlder() {
+    if (!ready.value || loadingOlder.value || nextOffset.value === null) return
+    const generation = attachGeneration
+    const base = page.value
+    const current = () => !disposed && generation === attachGeneration && base === page.value
+    loadingOlder.value = true
+    olderError.value = false
+    try {
+      const older = await fetchHistoryPage(id, nextOffset.value)
+      if (!current()) return
+      messages.value = prependPage(older.messages, messages.value, base?.latestId ?? null)
+      nextOffset.value = older.nextOffset
+      confirmReplies(messages.value)
+    } catch {
+      if (current()) olderError.value = true
+    } finally {
+      if (current()) loadingOlder.value = false
+    }
   }
 
   /** The one place a transcript event lands, live or buffered, with its side effects. */
   function apply(event: Parameters<typeof applyGatewayEvent>[1]) {
+    if (event.type === 'message.complete' || event.type === 'error'
+      || (event.type === 'message.start' && !['submitted', 'streaming'].includes(status.value))) turnGeneration++
     state.value = applyGatewayEvent(state.value, event)
     if (state.value.error) error.value = new Error(state.value.error)
     if (event.type === 'message.complete') {
+      // Any turn ends this way, not only the one an unconfirmed prompt started: the pending
+      // record stays until its ACK, a confirming attach, or the reader copies or dismisses it.
       clearTimeout(interruptTimer)
-      uncertain.value = false
       controls.value = []
-      sessionStorage.removeItem(pendingKey)
-      uncertainPrompt.value = ''
       setSessionActivity(id, null)
       void refreshNuxtData('sessions')
     }
-    if (event.type === 'session.title') void refreshNuxtData('sessions')
   }
 
   async function attach() {
     if (disposed || attaching) return
     attaching = true
     hydrating.value = true
+    clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+    loadingOlder.value = false
+    olderError.value = false
     const generation = ++attachGeneration
     const stale = () => disposed || !started || generation !== attachGeneration
     try {
       const client = await ensureGateway()
       if (disposed) return
       if (replayId) await client.sessionReplayBarrier(replayId)
-      // Frames before this point are covered by the resume snapshot's inflight turn; keeping
-      // them would apply the same text twice.
-      buffered = []
-      // Attach before snapshotting history: the resume answer carries any live turn, and
-      // the replay barrier covers the gap.
-      const snapshot = await gatewayRequest<SessionResumeResult>('session.resume', {
-        session_id: id, omit_messages: true, close_on_disconnect: false
-      })
-      if (stale()) return
-      runtimeId = snapshot.session_id
-      replayId = runtimeId
-      runtimeSession.value = runtimeId
-      if (!runtimeId) throw new Error('Gateway returned no runtime session id')
-      // Requests replayed before the resume answer are already in `controls`; anything from
-      // the previous chat this socket stayed attached to does not belong on this one.
-      controls.value = controls.value.filter(control => [id, runtimeId].includes(String(control.params.session_id ?? '')))
-      model.value = String(snapshot.info?.model ?? 'hermes-agent')
-      // Enable the composer from the cached transcript now; the REST refresh below only
-      // keeps it fresh and must not make every chat switch look like a reconnect.
-      attached.value = true
-      reconnecting.value = false
-      error.value = undefined
-      const history = loadHistory()
-      if (stale()) return
-      await history
-      if (stale()) return
-      if (snapshot.running || snapshot.inflight?.streaming) state.value = resumeTurn(state.value, runtimeId, snapshot.inflight)
-      hydrating.value = false
-      flushBuffer()
-      // A send still waiting for its ACK settles itself; judging it now would race the ACK.
-      if (sending.value) return
-      // A prompt the gateway does not show must stay offered for copying, not vanish: the
-      // record survives reloads until a later send succeeds or the reader copies or dismisses it.
-      const recovery = parsePendingPrompt(sessionStorage.getItem(pendingKey))
-      const confirmed = !recovery || pendingConfirmed(recovery, messages.value, [snapshot.inflight?.user, snapshot.queued?.user])
-      showPending(recovery, confirmed)
-      if (confirmed) sessionStorage.removeItem(pendingKey)
+      let terminalError = recoveryError
+      // A busy automated session need not become quiescent. Bound immediate retries, then
+      // publish saved history in recovery mode and let the status check try again later.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        buffered = []
+        let snapshot: SessionResumeResult
+        resuming = true
+        try {
+          snapshot = await gatewayRequest<SessionResumeResult>('session.resume', {
+            session_id: id, omit_messages: true, close_on_disconnect: false
+          })
+        } finally { resuming = false }
+        if (stale()) return
+        if (!snapshot.session_id) throw new Error('Gateway returned no runtime session id')
+        if (replayId !== snapshot.session_id) runtimeGeneration++
+        runtimeId = snapshot.session_id
+        replayId = runtimeId
+        runtimeSession.value = runtimeId
+        const { own, foreign } = claimRequests(withRequests(controls.value, held), id, runtimeId)
+        held = []
+        for (const request of foreign) request.decline?.('This app is showing another conversation')
+        controls.value = own
+        model.value = String(snapshot.info?.model ?? 'hermes-agent')
+        attached.value = true
+        const snapshotActive = Boolean(snapshot.running || snapshot.inflight?.streaming || snapshot.queued)
+        if (snapshotActive) {
+          recovering.value = true
+          queued.value = Boolean(snapshot.queued)
+          state.value = { ...state.value, status: 'streaming' }
+        }
+        let result: HistoryPage
+        try {
+          result = await fetchHistory(id)
+        } catch {
+          if (stale()) return
+          // A REST failure does not revoke a successful runtime resume. Keep Stop/cards
+          // available and retry the saved-history read on the next status check.
+          const active = snapshotActive || buffered.some(isTurnActivity)
+          recovering.value = active
+          queued.value = Boolean(snapshot.queued)
+          const next = { ...state.value, status: active ? 'streaming' as const : 'ready' as const, activeId: active ? state.value.activeId : null }
+          if (!active) {
+            recoveryActivity.value = ''
+            closeOpenParts(next, 'unavailable')
+          }
+          state.value = next
+          historyError.value = new Error('Could not refresh saved messages')
+          reconnecting.value = false
+          hydrating.value = false
+          confirmPending([snapshot.inflight?.user, snapshot.queued?.user])
+          return
+        }
+        if (stale()) return
+        const events = buffered
+        buffered = []
+        const terminal = events.some(event => event.type === 'message.complete' || event.type === 'error')
+        for (const event of events) {
+          if (event.type === 'error') terminalError = new Error(String((event.payload as { message?: unknown })?.message ?? 'The reply failed'))
+        }
+        terminalError = recoveryError ?? terminalError
+        if (snapshot.inflight?.error) terminalError = new Error(snapshot.inflight.error)
+        if (terminal && attempt < 2) continue
+
+        const merged = mergeNewestPage(messages.value, result, page.value ? nextOffset.value : undefined)
+        const active = snapshotActive || events.some(isTurnActivity) || terminal
+        // Snapshot text has no cursor linking it to either REST or buffered frames. Only
+        // saved rows enter the transcript; uncertain running text stays out of it.
+        state.value = { ...transcriptState(merged.messages), status: active ? 'streaming' : terminalError ? 'error' : 'ready' }
+        nextOffset.value = merged.nextOffset
+        page.value = result
+        recovering.value = active
+        queued.value = Boolean(snapshot.queued)
+        if (!active) recoveryActivity.value = ''
+        confirmReplies(merged.messages)
+        historyError.value = undefined
+        error.value = terminalError
+        recoveryError = undefined
+        reconnecting.value = false
+        hydrating.value = false
+        confirmPending([snapshot.inflight?.user, snapshot.queued?.user])
+        break
+      }
     } catch (cause) {
       if (stale()) return
       hydrating.value = false
       attached.value = false
-      flushBuffer()
+      reconnecting.value = true
+      buffered = []
       // Nothing could be checked: keep offering the unconfirmed prompt.
       showPending(parsePendingPrompt(sessionStorage.getItem(pendingKey)))
       error.value = new Error(cause instanceof Error ? cause.message : 'Gateway connection failed')
       // Never leave the "Loading conversation…" overlay up when the attach failed. An empty
       // page has nothing to protect, so the history panel can carry the error there too.
-      historyPending.value = false
       if (!page.value || !page.value.messages.length) historyError.value = error.value
     } finally {
+      historyPending.value = false
       // `attach` is serialised by `attaching`, so there is never a second run to protect:
       // a generation bump must release the latch or the chat can never attach again.
       attaching = false
@@ -180,23 +340,43 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         hydrating.value = false
         buffered = []
       }
-      const queued = pendingAttach
+      // A connect fanned out by this attach's own dial needs no second resume; one that
+      // landed after the attach went stale (or failed) does.
+      const queued = pendingAttach && (generation !== attachGeneration || !attached.value)
       pendingAttach = false
       if (queued && !disposed && started && toValue(enabled)) void attach()
+      else scheduleRecovery()
     }
   }
 
+  function declineHeld(message: string) {
+    for (const request of held) request.decline?.(message)
+    held = []
+  }
+
+  /**
+   * The runtime is gone (socket dropped, reclaimed, stopped). The generation bump comes first:
+   * an attach that was mid-flight must not come back and claim it, and nothing it started
+   * (an interrupt deadline, held requests) may act on the next one.
+   */
+  function releaseRuntime() {
+    attachGeneration++
+    runtimeGeneration++
+    attached.value = false
+    runtimeId = undefined
+    runtimeSession.value = undefined
+    recoveryActivity.value = ''
+    clearTimeout(interruptTimer)
+    clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+    setSessionActivity(id, null)
+  }
+
   function onState(connection: 'connected' | 'disconnected') {
-    // (attach-generation bumps happen in the disconnected branch below)
     if (connection === 'disconnected') {
-      // Bump first: an attach that was mid-flight must not come back and claim a dead socket.
-      attachGeneration++
-      attached.value = false
-      reconnecting.value = true
-      runtimeId = undefined
-      runtimeSession.value = undefined
       // Keep the cards mounted so half-typed clarify answers survive the reconnect.
-      setSessionActivity(id, null)
+      releaseRuntime()
+      reconnecting.value = true
       if (!disposed) {
         error.value = new Error(gatewayCloseReason() || 'Gateway disconnected. Reconnecting; accepted work may still be running.')
       }
@@ -211,8 +391,11 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   function onRequest(request: ServerRequest) {
     if (!['approval', 'clarify'].includes(request.method)) return false
-    const sessionId = String(request.params.session_id ?? '')
-    if (runtimeId && sessionId !== id && sessionId !== runtimeId) {
+    // The last runtime remains ours during recovery, but a replacement runtime cannot be
+    // classified as foreign until the resume answer names it.
+    const knownOwn = requestOwner(request, id, runtimeId ?? replayId) === 'own'
+    const owner = knownOwn ? 'own' : resuming ? 'unknown' : requestOwner(request, id, runtimeId)
+    if (owner === 'foreign') {
       // Another chat's prompt: abstain without answering it for the agent. `decline` is a
       // distinct code the backend counts as "no window here shows this", not as an answer;
       // before `client.capabilities` lands it sends nothing, so fall through to the channel's
@@ -220,7 +403,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       request.decline?.('This app is showing another conversation')
       return false
     }
-    controls.value = [...controls.value.filter(control => control.id !== request.id), request]
+    if (owner === 'unknown') held = withRequests(held, [request])
+    else controls.value = withRequests(controls.value, [request])
     return true
   }
 
@@ -230,19 +414,30 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // every later send would fail against it: resume a fresh one.
       const payload = event.payload as { session_id?: string, stored_session_id?: string } | undefined
       if (!runtimeId || (payload?.session_id !== runtimeId && payload?.stored_session_id !== id)) return
-      attachGeneration++
-      attached.value = false
-      runtimeId = undefined
-      runtimeSession.value = undefined
+      releaseRuntime()
+      reconnecting.value = true
       if (attaching) pendingAttach = true
       else void attach()
       return
     }
-    // Only a session-less error is a broadcast; another chat's error is not this chat's.
-    if (event.session_id ? event.session_id !== runtimeId && event.session_id !== id : event.type !== 'error') return
+    if (event.type === 'approval.cancelled') {
+      // A broadcast too: an interrupt or teardown dropped these approvals, so their cards go.
+      const cancelled = cancelledRequests(event.payload, id, runtimeId)
+      if (!cancelled.size) return
+      controls.value = controls.value.filter(control => !cancelled.has(control.id))
+      held = held.filter(request => !cancelled.has(request.id))
+      return
+    }
+    if (!event.session_id) {
+      // Gateway-wide diagnostics do not end this chat's turn or invalidate Stop.
+      if (event.type === 'error') error.value = new Error(String((event.payload as { message?: unknown })?.message ?? 'Gateway reported an error'))
+      return
+    }
+    if (event.session_id !== runtimeId && event.session_id !== id) return
     if (event.type === 'request.cancel') {
       const requestId = (event.payload as { id?: string } | undefined)?.id
       controls.value = controls.value.filter(control => control.id !== requestId)
+      held = held.filter(request => request.id !== requestId)
       return
     }
     if (event.type === 'session.info' || event.type === 'session.usage') {
@@ -250,18 +445,59 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (typeof payload?.model === 'string') model.value = payload.model
       return
     }
+    if (event.type === 'session.title') {
+      void refreshNuxtData('sessions')
+      return
+    }
     if (event.type === 'session.replay_gap') {
       if (!hydrating.value) invalidateGateway('Conversation snapshot required')
       return
     }
 
+    if (event.type === 'message.start' || event.type === 'message.complete' || event.type === 'error') recoveryActivity.value = ''
+    if (event.type === 'tool.start') {
+      const payload = event.payload as { name?: unknown } | undefined
+      recoveryActivity.value = `Using ${String(payload?.name ?? 'tool')}`
+    } else if (event.type === 'tool.complete') recoveryActivity.value = ''
+
+    const received = rememberReply(event)
+    if (event.type === 'error') recoveryError = new Error(String((event.payload as { message?: unknown })?.message ?? 'The reply failed'))
+    if (event.type === 'message.complete') {
+      const failure = (event.payload as { error?: unknown })?.error
+      if (typeof failure === 'string' && failure) recoveryError = new Error(failure)
+    }
     if (hydrating.value) {
-      // The snapshot below is older than these frames, and the replay ring has already
-      // advanced past them; replay them once the rebuild is done instead of dropping them.
+      if (isTurnActivity(event)) {
+        recovering.value = true
+        state.value = { ...state.value, status: 'streaming' }
+      }
       buffered.push(event)
       return
     }
+    if (recovering.value) {
+      if (event.type === 'message.complete' || event.type === 'error') {
+        turnGeneration++
+        clearTimeout(interruptTimer)
+        void attach()
+      }
+      return
+    }
+    if (!['submitted', 'streaming'].includes(status.value)
+      && isTurnActivity(event)) {
+      // An externally started turn has no local submission boundary.
+      recovering.value = true
+      state.value = { ...state.value, status: 'streaming' }
+      void attach()
+      return
+    }
     apply(event)
+    if (received) {
+      // The local bubble already shows this reply. Offer the safety copy only if a later
+      // authoritative refresh replaces it without confirming its saved row.
+      const reply = receivedReplies.value.find(reply => reply.id === received)
+      const live = messages.value.at(-1)
+      if (reply && live?.role === 'assistant') reply.liveId = live.id
+    }
   }
 
   function start() {
@@ -275,14 +511,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   function stop() {
     if (!started) return
-    attachGeneration++
     started = false
     unsubscribe()
-    attached.value = false
-    runtimeId = undefined
-    runtimeSession.value = undefined
+    for (const control of controls.value) control.decline?.('This app is showing another conversation')
+    declineHeld('This app is showing another conversation')
+    releaseRuntime()
     controls.value = []
-    setSessionActivity(id, null)
   }
 
   function readDataUrl(file: File): Promise<string> {
@@ -366,10 +600,19 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   async function sendMessage({ text, displayText, attachments = [] }: { text: string, displayText?: string, attachments?: ComposerAttachment[] }) {
     if (!attached.value || !runtimeId || hydrating.value || sending.value || ['submitted', 'streaming'].includes(status.value)) return false
+    // One unresolved prompt at a time: a new record would hide the old one, which may never
+    // have arrived. The banner says why and offers Copy or Dismiss.
+    const unresolved = parsePendingPrompt(sessionStorage.getItem(pendingKey))
+    if (unresolved) {
+      showPending(unresolved)
+      return false
+    }
     const transport = text.trim()
     // Expansions (skills) go to the model; the transcript shows the invocation.
     const visible = (displayText ?? text).trim()
     if (!transport && !attachments.length) return false
+    // Invalidate a pending idle repair before even asynchronous file staging begins.
+    turnGeneration++
     // Pin the send to the runtime it started on: a drop mid-staging must not stage into one
     // session and submit into another.
     const targetSession = runtimeId
@@ -396,12 +639,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (!prompt) throw new Error(`${attachments[0]?.name ?? 'That file'} produced no reference to send.`)
       ensureLive()
       localId = randomId()
-      const record: PendingPrompt = { text: visible, prompt, attached: attachments.length > 0, after: latestStoredId(messages.value) }
+      const record: PendingPrompt = { text: visible, prompt, after: latestStoredId(messages.value) }
       sessionStorage.setItem(pendingKey, JSON.stringify(record))
-      uncertainPrompt.value = ''
+      showPending(null)
       error.value = undefined
+      recoveryError = undefined
       state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
-      uncertain.value = false
       messages.value = [...messages.value, {
         id: `local-${localId}`,
         role: 'user',
@@ -418,14 +661,13 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // "unconfirmed" outcome to warn about.
       const definitive = typeof (cause as { code?: unknown }).code === 'number'
       if (definitive) {
-        sessionStorage.removeItem(pendingKey)
+        dismissPending()
         if (localId) messages.value = messages.value.filter(message => message.id !== `local-${localId}`)
         // Another client may be streaming this session; only clear our own submitted state.
         if (status.value === 'submitted') state.value = { ...state.value, status: 'ready', activeId: null }
-      } else if (status.value === 'submitted') {
-        uncertain.value = true
-        uncertainPrompt.value = visible
-        state.value = { ...state.value, status: 'ready', activeId: null }
+      } else {
+        showPending(parsePendingPrompt(sessionStorage.getItem(pendingKey)))
+        if (status.value === 'submitted') state.value = { ...state.value, status: 'ready', activeId: null }
       }
       return false
     } finally {
@@ -435,37 +677,55 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   async function interrupt() {
     if (!attached.value || !runtimeId) return
+    const generation = runtimeGeneration
+    const turn = turnGeneration
+    const current = () => generation === runtimeGeneration && turn === turnGeneration
     try {
       const result = await gatewayRequest<{ status?: string }>('session.interrupt', { session_id: runtimeId })
+      if (!current()) return
       // An ACK alone does not prove the turn stopped; the terminal event does. But a
       // `not_interrupted` answer means nothing was running, so drop the busy state.
-      if (result.status === 'not_interrupted') settleTurn()
-      else {
+      if (result.status === 'not_interrupted') {
+        if (recovering.value) void attach()
+        else settleTurn()
+      } else {
         // An accepted interrupt ends in `message.complete`; if that never arrives the turn
         // must not stay busy (Stop shown, sends blocked) forever.
         clearTimeout(interruptTimer)
-        interruptTimer = setTimeout(settleTurn, 10_000)
+        interruptTimer = setTimeout(() => {
+          if (!current()) return
+          if (recovering.value) void attach()
+          else settleTurn()
+        }, 10_000)
       }
-    } catch { error.value = new Error('Could not confirm Stop. Reconnect and check the session.') }
+    } catch {
+      if (current()) error.value = new Error('Could not confirm Stop. Reconnect and check the session.')
+    }
   }
 
   /** End a turn locally: nothing it started may keep spinning. */
   function settleTurn() {
     if (!['submitted', 'streaming'].includes(status.value)) return
+    turnGeneration++
     const next = { ...state.value, status: 'ready' as const, activeId: null }
     closeOpenParts(next, 'interrupted')
     state.value = next
     setSessionActivity(id, null)
   }
 
+  /** Only a shown card of this chat's attached runtime may answer for its agent. */
+  function answerable(control: ServerRequest) {
+    return attached.value && controls.value.includes(control) && requestOwner(control, id, runtimeId) === 'own'
+  }
+
   function approve(control: ServerRequest, choice: string) {
-    if (!controls.value.includes(control)) return
+    if (!answerable(control)) return
     control.respond({ choice })
     controls.value = controls.value.filter(request => request !== control)
   }
 
   async function answer(control: ServerRequest, qid: string, value: string | null) {
-    if (!controls.value.includes(control) || answering.value) return
+    if (!answerable(control) || answering.value) return
     answering.value = true
     try {
       const result = await gatewayRequest<{ remaining?: string[], status?: string }>('clarify.lock', { request_id: control.id, question_id: qid, answer: value })
@@ -496,6 +756,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   }
 
   function retry() {
+    if (attaching) pendingAttach = true
     invalidateGateway('Reconnect requested from the chat')
     return attach()
   }
@@ -524,5 +785,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, page, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

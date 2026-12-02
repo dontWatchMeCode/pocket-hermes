@@ -7,7 +7,6 @@ import { isStoredId, type ChatMessage } from './chat.ts'
 export interface PendingPrompt {
   text: string
   prompt: string
-  attached: boolean
   after: number
 }
 
@@ -16,7 +15,7 @@ export function parsePendingPrompt(raw: string | null): PendingPrompt | null {
   try {
     const value = JSON.parse(raw) as Partial<Record<keyof PendingPrompt, unknown>> | null
     if (typeof value?.text === 'string' && typeof value.prompt === 'string' && typeof value.after === 'number') {
-      return { text: value.text, prompt: value.prompt, attached: value.attached === true, after: value.after }
+      return { text: value.text, prompt: value.prompt, after: value.after }
     }
   } catch {
     // Unreadable: nothing to offer.
@@ -30,16 +29,15 @@ export function latestStoredId(messages: ChatMessage[]): number {
 
 /**
  * The gateway shows the turn: as a user row stored after the send, or as the running or queued
- * prompt. History keeps the transport prompt (skill expansion, attachment refs), which Hermes
- * may rewrite further (@-expansion, images), so a stored row also counts when it contains the
- * typed text. A running or queued prompt has no position to tell it from another client's turn
- * that merely contains the same words, so it must match exactly.
+ * prompt, equal to the typed text or the transport prompt (skill expansion, attachment refs).
+ * Anything looser could be another client's turn, so a row Hermes rewrote (@-expansion, images)
+ * leaves the prompt unconfirmed for the reader to judge.
  */
 export function pendingConfirmed(record: PendingPrompt, messages: ChatMessage[], live: (string | null | undefined)[]): boolean {
-  const exact = (value: string) => [record.prompt, record.text].includes(value.trim())
+  const exact = (value: string) => [record.prompt.trim(), record.text.trim()].filter(Boolean).includes(value.trim())
   if (live.some(value => value && exact(value))) return true
   return messages.some(message => message.role === 'user' && isStoredId(message.id) && Number(message.id) > record.after
-    && (!record.text || exact(messageText(message)) || messageText(message).includes(record.text)))
+    && exact(messageText(message)))
 }
 
 function messageText(message: ChatMessage) {

@@ -66,12 +66,13 @@ browser.
    gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
    the header only displays the model reported by `session.info`.
 
-## Status (after the three-round review loop)
+## Status (gateway migration)
 
 The client now speaks Hermes Desktop's canonical JSON-RPC over `/api/ws`, through a Nitro
 WebSocket proxy at `/api/gateway`.
 
-What is implemented and verified against the live gateway (Hermes 0.22.5):
+What is implemented (protocol behaviours verified against the live gateway, Hermes 0.22.5;
+newer recovery races are harness-tested only):
 
 - `session.create` (new chat, idempotency key) and `session.resume` for stored sessions,
   including a CLI-created (`source: local`) conversation.
@@ -115,7 +116,7 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   selected insertion stays selected if it is still in the results, otherwise the first row is.
   A completion response that lands after a newer query or a dismissal is discarded.
   The start page completes session-less; its first line (prompt or command) runs on the new
-  chat once the resume snapshot is applied, not merely on attach.
+  chat once it is attached and its history is applied, not merely on attach.
   `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
   else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
   is not a quick/plugin/skill command. `exec`/`plugin` output appears in a dismissible panel
@@ -142,45 +143,99 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   Reads, live events and mock mode still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
   composer with the real error — close code and reason included — and a Reconnect button; the
-  bar grows in height, never in width. It appears only after a first successful attach
-  (only a real socket close raises it, not a chat switch or history load), and while attached the same error is
+  bar grows in height, never in width. It appears on a socket close or attach failure, not for
+  a chat switch or a history load, and while attached the same error is
   printed above the prompts. `?mock=1` has a "Simulate disconnect" toggle for the same state.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions). A batch
   shows one question at a time and ignores a second answer while one is in flight; questions
-  already locked elsewhere (replayed `answers`) stay hidden, and a request replayed during
-  resume is accepted and then pruned to the attached session (`shared/clarify.ts`).
+  already locked elsewhere (replayed `answers`) stay hidden (`shared/clarify.ts`). The resume
+  answer re-delivers open requests before it resolves, so a request whose session is not yet
+  known is held, and a shown card is kept too; held and shown requests survive a transient
+  attach failure, disconnect or reclaim. Once a resume succeeds it names the runtime: this
+  chat's requests (stored id or runtime id) become cards and foreign ones are declined
+  (`shared/server-requests.ts`). Stop, unmount and leaving the chat decline whatever is left.
+  A decline is the `4404` no-viewer refusal ("no window here shows this"), not an approval
+  denial. Only a card of the attached runtime can answer.
+  `approval.cancelled` is a broadcast: its `stored_session_id`/`session_id` must name this chat
+  before the listed request ids lose their cards.
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
   an unconfirmed submit is surfaced as uncertain — an attachments-only turn shows the banner
   too, with no draft to copy — and never retried automatically. The `sessionStorage` record
   (`shared/pending-prompt.ts`) holds the shown text, the transport prompt and the newest stored
-  row id at send time; it is dropped on the `prompt.submit` ACK, and otherwise kept across
-  reloads until a later send succeeds or the reader uses "Copy to draft" or "Dismiss". After a
-  reload the banner waits for attach: a user row stored after the send (matching the transport
-  prompt, or containing the typed text since Hermes rewrites @-refs and images) or a
-  running/queued prompt equal to it confirms it; an attach failure keeps offering the text. An
-  attach that lands while a send still waits for its ACK leaves the record to that ACK. The backoff
-  ladder resets only after a socket stayed open long enough (`isStableOpen`, 5 s), so an
+  row id at send time; it is dropped on the `prompt.submit` ACK or a definitive refusal, and
+  otherwise kept across reloads until an attach confirms it or the reader uses "Copy to draft" or
+  "Dismiss". A turn completing is not a confirmation (it may be another client's turn), and a
+  new send is refused while a record is unresolved, so it can never be replaced unseen. After a
+  reload the banner waits for attach: a user row stored after the send, or a running/queued
+  prompt, equal to the transport prompt or the typed text confirms it. Anything looser (a row
+  that merely contains the text, any row after a file-only send) could be another client's turn,
+  so a row Hermes rewrote (@-refs, images) stays for the reader to judge; a failure with no live
+  or stored match keeps offering the text. `confirmPending` is shared by a successful attach, a
+  REST failure during attach (live `inflight.user`/`queued.user` proof), and a successful idle
+  REST repair (stored-row proof only); it returns early while the ACK is still pending. A
+  running/queued turn is therefore confirmed even when history fails, and no false banner is
+  raised. An attach that lands while a send still waits for its ACK leaves the record
+  to that ACK. The backoff ladder resets only after a socket stayed open long enough
+  (`isStableOpen`, 5 s; a requested reconnect keeps the uptime for that accounting), so an
   accept-then-close proxy cannot turn into a redial storm, and a dial that reports both `error`
-  and `closed` counts as one step.
+  and `closed` counts as one step. A socket that closes before the greeting fails the dial at
+  once with its close code, and a failed dial always schedules the next step.
 - `attached` (this session resumed) gates sending, the composer and the pending-prompt handoff.
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
-  one more run, so a chat cannot wedge on a stale attach. A refused send puts the text back in
-  the composer with the picked files; a definitive JSON-RPC refusal drops the optimistic row
-  instead of claiming the turn is unconfirmed. The pending prompt is `{ id, text }` and is
-  consumed only by its own chat.
-- Frames that arrive while the history snapshot is rebuilt are buffered and applied in order
-  afterwards; the buffer is reset at snapshot time. A running turn is rebuilt by
-  `resumeTurn`: Hermes stores the turn's user row at submit and each finished assistant row as
-  it goes, while `inflight.assistant` accumulates every delta since the turn began, so the
-  stored prompt is not added again and stored segments after it are cut from the snapshot text.
-  A buffered `tool.start` for a call the turn already stored, or a `message.complete` whose
-  text the stored final row already shows, adds nothing. The part rebuilt from the snapshot is
-  remembered (`resumedPart`): a final text that continues it replaces it and the deltas after
-  it, unless a tool ended that segment first. The reducer tracks
-  `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a part's head and a real gap is
-  surfaced and kept when the turn ends.
+  one more run if that attach went stale or failed, so a chat cannot wedge on a stale attach
+  and a cold connect resumes once. Releasing the runtime (disconnect, reclaim, stop) also drops
+  the Stop deadline, which is generation-guarded, so it cannot settle a resumed turn. A refused
+  send puts the text back in the composer with the picked files; a definitive JSON-RPC refusal
+  drops the optimistic row instead of claiming the turn is unconfirmed. The pending prompt is
+  `{ id, text }` and is consumed only by its own chat.
+- On reopen the transcript is saved history only. `session.resume` is sent with
+  `omit_messages`; it names the runtime and reports `running`/`queued`, but its snapshot text is
+  never inserted into the transcript and no stored row is synthesized or reconciled from it
+  (there is no cursor tying snapshot text to REST rows or buffered frames). Frames that arrive
+  while the REST page loads are buffered only to detect activity or an invalidated read, never
+  replayed into the transcript; the buffer resets at each resume attempt. A new local send
+  streams normally through the reducer.
+- Recovery is explicit. If the resume reports `running`/`queued`, or any of the nine turn
+  events (`message.start`/`delta`/`interim`/`complete`, `reasoning.delta`, `thinking.delta`,
+  `reasoning.available`, `tool.start`/`complete`) arrives while the chat is not submitted or
+  streaming, the chat enters recovery: it publishes saved history plus a "Recovering current
+  reply…" line, with the current tool activity and a queued notice. It never adds a queued user
+  row or snapshot output; `queued` is status only. A recovering or detached chat still takes the
+  full attach path (resume + REST), with no snapshot text merge. While recovering, a 5 s status
+  check re-runs resume + REST; a terminal seen while recovering starts a fresh check.
+- An idle history error uses a separate repair. `checkRecovery` on an attached, idle chat calls
+  `fetchHistoryPage` directly: it does not reattach, set hydration, bump the attach/runtime
+  generations, write the shared history cache or buffer events. It is single-flight and defers
+  while a local send/staging, submitted/streaming turn or older-page load is active. It captures
+  the attach and turn generations, runtime id and base page; only a still-valid response may
+  merge the CURRENT rows/cursor and run reply/prompt proof, and a stale success or failure is
+  dropped. A send bumps the turn token before asynchronous staging. The reader can also request
+  a check. No timeout or REST response certifies that the server is idle.
+- A terminal that arrives while a history read is loading discards that page and makes at most
+  three resume + REST attempts on the same connection, then saved history and recovery are
+  published anyway. A REST failure does not revoke a successful runtime resume:
+  approvals, clarify cards and Stop stay usable, an idle session stays ready and sendable with a
+  separate `historyError` and retry, and activity seen during the failed read keeps it busy.
+  `reconnecting` means socket or attach failure only. A sessionless `error` is a gateway-wide
+  diagnostic, not this chat's terminal event; a `session.title` refreshes the sidebar even
+  during hydration.
+- Received assistant text is protected separately: every terminal with text is copied into
+  memory, keyed by the persisted row id or a stable event identity (random when neither is
+  available), and a seen-reply key prevents replay. If a later saved-history refresh replaces
+  the live bubble without proving that row, the text is offered in its own "Received reply not
+  confirmed in saved history" details until proof or Dismiss. Confirmation is one-to-one
+  across explicit row and legacy text modes, uses the newest stored row as the baseline when
+  there is no row proof, and runs against merged saved history and again after an older page
+  loads. A local reply bubble id hides its footer while that bubble is displayed; unique UUID
+  live ids keep it from hiding another bubble. Only received text is protected this way, not
+  nontext tool output. Being outside the loaded window is not proof the row was saved or
+  deleted, so a conservative footer can persist until an actual row proves it. Nothing new is
+  stored as plaintext beyond the existing pending-prompt record.
+- The reducer still tracks `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a
+  part's head and a real gap is surfaced and kept when the turn ends. An `error` ends the live
+  bubble, so the next turn opens its own.
 - `prompt.submit` waits at most 20 s for its ACK. Approval/clarify requests for another session
   are declined rather than answered. Activity overrides are dropped on unmount and the
   `session.active_list` poll is skipped in mock mode and while a reconnect is already scheduled.
@@ -190,14 +245,47 @@ What is implemented and verified against the live gateway (Hermes 0.22.5):
   production only; network-first for navigations and `/api`, cache-first for `/_nuxt/` and the
   icons). No `@vite-pwa/nuxt` dependency.
 
-Review state: three rounds (four reviewers each plus a deep-think pass) are complete. The final
-MEDIA hard-break boundary checks and the `Sessions unavailable.` sidebar copy landed after the
-round cap, so that last change still awaits independent review; the feature itself is
-implemented and tested.
+Earlier feature-review history (not the slice-1 QA result below): the earlier three rounds
+(four reviewers each plus a deep-think pass) are complete. The final MEDIA hard-break boundary
+checks and the `Sessions unavailable.` sidebar copy landed after that round cap; the feature
+itself is implemented and tested. That note is historical and does not qualify the clean
+slice-1 result below.
 
 Historical: the OpenAI chat-completions transport and its AI SDK proxy are gone. Phase-0
 findings about `/v1/responses` ignoring `X-Hermes-Session-Id` and `streamText({ headers })`
 not reaching the request no longer apply.
+
+### QA loop — slice 1 (gateway/chat state)
+
+Status: **clean within the slice-1 targeted scope** after six rounds. The user extended the
+targeted run's cap from three to six, with an early stop when clean. Round 4 verified the prior
+post-cap fixes (unique live ids, one-to-one reply proof, older-page proof and explicit unpaired
+results). Round 5's full four-reviewer batch found one correctness issue — a false unconfirmed-
+submission banner on REST failure while the session was running/queued — fixed in one call path with four
+regression tests. Round 6's affected correctness review and deep-think pass were clean: the
+validator confirmed running/queued proof across REST failure, unmatched prompts retained, the
+ACK guard intact, the outer-failure copy offer intact, no additional findings and no material
+findings, so implementation review can stop.
+
+Historical blocked runs: the council's three available members had agreed on the recovery
+redesign; Opus was unavailable. The earlier snapshot-merge blockers are structurally gone:
+resume no longer supplies transcript text, and recovery only publishes saved history. The
+hidden-only rewind and Stop-before-start deadline bugs also have harness regressions.
+
+Accepted limitations, not unresolved findings in this scope:
+
+- Recovery guarantees saved history and terminal TEXT only. Unpersisted partial tokens and
+  nontext tool output are not guaranteed after a lost turn.
+- The upstream history API cannot tell a queued prompt from a new turn, so a result across that
+  boundary stays explicitly `Unpaired result` and the earlier call remains unresolved.
+- A legacy reply without row identity is confirmed by exact body only after its stored
+  baseline, so a conservative footer can persist rather than infer from a loaded-window miss.
+
+Validation: `pnpm lint`, `pnpm typecheck`, `pnpm test` (189 passing in seventeen files),
+`pnpm build`, `git diff --check` and both R6 browser mock checks pass. Race validation is
+harness-only; there is no live gateway race reproduction, and the browser checks are mock mode,
+not live proof. The reviewed changes use `769bf5d` as their baseline. Scope 2 (server/security) and
+scope 3 (UI) are not started and not certified.
 
 ### Session data
 
@@ -209,7 +297,8 @@ not reaching the request no longer apply.
   most recent 12. A cached page paints immediately when a chat opens; `pointerdown`/`focus`
   on a session row warms the page and its route chunk before the click lands. Attaching
   always refetches after `session.resume` (a prefetched page may predate a finished turn);
-  a slower, older response never replaces a newer cached page.
+  a slower, older response never replaces a newer cached page. The fetch times out after 20 s
+  into the retryable history error instead of leaving "Loading conversation…" up.
 - **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
   pending approvals/questions.
 - **Session list**: REST `GET /api/sessions` through `server/utils/session-list.ts`, using the
@@ -229,7 +318,8 @@ not reaching the request no longer apply.
   ids still answered 200 from the history API.
 - **History**: REST `GET /api/sessions/[id]/messages`, one 100-row page at a time. Visible rows
   are mapped to user/assistant text plus `reasoning`, and `tool` rows are paired back to the
-  assistant call by unresolved `tool_call_id`.
+  assistant call by unresolved `tool_call_id` within the current visible turn; an unpaired
+  result gets its own row. The queued-prompt ambiguity is documented under History pagination.
 - **Vendored transport**: `third_party/hermes/*` is the unmodified MIT TypeScript from
   NousResearch/hermes-agent at revision `40618183853d47d96d65331bf86241b518837017`
   (`scripts/vendor-hermes.mjs` re-copies it). The full generated contract is kept so those files
@@ -294,15 +384,31 @@ not reaching the request no longer apply.
 - `GET /api/sessions/[id]/messages?offset=N` requests exactly one gateway page:
   `limit=100&offset=N&order=latest`, i.e. the newest 100 raw rows, then sorts and maps them by
   row id. It returns `nextOffset` (`offset + 100`) or `null` on a short page, plus `latestId`
-  to exclude post-open turns if newer rows shift offsets. The old full-history loop over the
-  endpoint's 500-row clamp is gone.
+  and `oldestId` computed from the raw page before hidden-row filtering and tool folding. A
+  page whose `latestId` is below the newest stored row is a rewind: shown rows and the cursor
+  follow it even when no visible row is returned. A hidden-only page whose `latestId` still
+  reaches the loaded rows is retention, not a rewind. An empty newest page with `latestId: null`
+  and `nextOffset: null` remains an authoritative clear: it replaces the shown rows and resets
+  paging. That is the same answer as the 404 no-history fallback, so a first-open session and a
+  cleared one are indistinguishable by contract. The old full-history loop over the endpoint's
+  500-row clamp is gone.
 - The client opens the newest page; reaching the actual top requests one older page.
   `HistoryEdge` disarms until the reader leaves the top, so completing a request or
   changing readiness never drains the rest of the history automatically. Short or
   hidden-only pages can be advanced with the "Load older messages" button, which also
   makes unloaded history explicit; a failed page shows "Could not load older messages
-  — retry" in its place. An older page folds the orphan result at its newer neighbour's head
-  back into its own tool call (`prependPage`).
+  — retry" in its place. `loadOlder` is guarded by the attach generation and the page it
+  started from, so a superseded response cannot move a rewound cursor. A reattach's newest
+  page (`mergeNewestPage`) keeps the older pages already loaded and the next offset when its
+  raw `oldestId` reaches back into rows shown; one that does not (more than a page stored
+  meanwhile) starts paging over rather than leave a hole. Both requests build the URL with
+  `historyUrl` (encoded session id). Tool results are folded only within visible user
+  boundaries by the shared newest/prepend folding and the server mapping. A user row can
+  actually be a queued prompt inside the running turn, and the history API does not expose
+  enough to disambiguate that from a new turn. **This is not an exact fix across queued
+  prompts.** The ambiguous orphan is labelled `Unpaired result` and the earlier call stays
+  unresolved; no result is guessed across a user row. An exact fix needs a history contract
+  that exposes queued metadata or stable tool UIDs, which is out of scope.
 - `ChatTranscript` is a normal-flow list. `MeasuredRow` renders every newly fetched row
   first, records its real height, then replaces settled offscreen content with an equal-height
   spacer. There are no text-height guesses, synthetic total size or absolute row positions.
@@ -340,28 +446,34 @@ not reaching the request no longer apply.
   with a rounded field, and the new-chat page centres its composer under the prompt.
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
-- `pnpm test` runs 102 Node built-in tests in fourteen files: history mapping/pagination
-  (`tests/history.test.ts`), the gateway transport, reducer, auth and proxy/host policy
-  (`tests/gateway.test.ts`), the regression set — UUID fallback without `randomUUID`,
-  segment offsets and gap errors, resume-snapshot sealing, activity overrides, empty deltas
-  (`tests/regressions.test.ts`), clarify progress plus the shared session-id/pin grammar
-  (`tests/clarify.test.ts`), the markdown sanitizer run against the real parser plus a MEDIA
-  preview through that same security pipeline (`tests/markdown.test.ts`), attachment limits
-  (including decoded-byte and name checks), prompt refs and the proxy attachment schema
-  (`tests/attachments.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
+- `pnpm test` runs 189 Node built-in tests in seventeen files: history mapping, raw-bound
+  pagination, newest-page merge/retention/rewind, the top-of-history edge and the ambiguous
+  queued/orphan tool result (`tests/history.test.ts`, 16 tests; `tests/history-edge.test.ts`,
+  2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 22),
+  the regression set — UUID fallback without `randomUUID`, segment offsets and gap errors,
+  resume segment sealing, activity overrides, empty deltas (`tests/regressions.test.ts`, 11),
+  clarify progress plus the shared session-id/pin grammar (`tests/clarify.test.ts`), the markdown
+  sanitizer run against the real parser plus a MEDIA preview through that same security pipeline
+  (`tests/markdown.test.ts`), attachment limits (decoded bytes, names, prompt refs and the proxy
+  schema; `tests/attachments.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
   schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
-  sidebar DB-filter/dedupe contract (`tests/session-list.test.ts`, 4 tests), and the image
-  preview parser and proxy — marker conversion (CRLF, parentheses, spaces, quoted paths, hard
-  breaks), code/non-image refusal, data-URL validation, oversized-response cancellation and
-  bounded reads with a 429 (`tests/media.test.ts`, 10 tests), unconfirmed-send records and
-  their confirmation rules (`tests/pending-prompt.test.ts`). Seven tests drive the real
-  `useComposerCommands` composable over a stubbed transport: retained-but-disabled rows during
-  a same-token refresh, refusal of stale acceptance/movement, selection preservation, closing
-  during a refresh, kind changes, an empty refresh not reissuing the request, an older
-  response not replacing newer rows, and a failure clearing rows without autonomous retry
-  (`tests/composer-commands.test.ts`), and the chat presentation layer — one turn from
-  consecutive assistant segments, collapsed activity counts/names/status, and live
-  "Thinking…"/"Using …" summaries (`tests/chat-presentation.test.ts`, 3 tests).
+  sidebar DB-filter/dedupe contract (4, `tests/session-list.test.ts`), the image preview parser
+  and proxy — marker conversion, code/non-image refusal, data-URL validation,
+  oversized-response cancellation and bounded reads with a 429 (`tests/media.test.ts`, 10),
+  unconfirmed-send records and their confirmation rules (`tests/pending-prompt.test.ts`), and
+  eight `useComposerCommands` tests (`tests/composer-commands.test.ts`). Seven tests cover the
+  chat presentation layer (`tests/chat-presentation.test.ts`).
+  `tests/gateway-harness.ts` runs the real chat and connection composables over a scripted
+  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (65) covers cold
+  attach, reconnect and reattach, held/shown request ownership, pending-prompt recovery, Stop
+  generations, the history timeout, unique live ids, an idle history outage that stays
+  sendable/retryable, received-reply proof priority/one-to-one/replay identity, proof after an
+  older page, and the idle-repair guard set — single-flight, deferred sends/staging/streams,
+  stale success/failure rejection, runtime replacement, ACK protection and the no-false-banner
+  REST-failure path; `tests/gateway-connection.test.ts` (4) covers a socket closing before or
+  after open but before the greeting, ladder reset and close-reason isolation;
+  `tests/server-requests.test.ts` (3) covers ownership classes, claiming/deduping held requests
+  and `approval.cancelled` identity.
 
 Dependencies: the first `pnpm install` was refused because nuxt 4.6.3, comark 0.8.0 and
 motion-v 2.9.0 were younger than the 14-day gate. Ranges were relaxed instead of adding
@@ -392,7 +504,7 @@ provides them. Sources: `server` (Nitro error hook),
 (upstream non-404 failures). Override the path with `NUXT_LOG_FILE`. The WebSocket proxy never
 logs upstream error objects: a failed upgrade can embed the one-use ticket URL.
 
-## Review round (gateway migration)
+## Review round (gateway migration, historical)
 
 1. **Stop is explicit.** Disconnecting only detaches; the turn keeps running. Stop sends
    `session.interrupt` and the UI waits for the terminal event instead of assuming the ACK
@@ -426,14 +538,17 @@ partial list (history has its own retry), the sw no longer precaches `/`.
 
 ## Observed, not fixed
 
-- A page boundary can split a tool call from its result: the result is then rendered as its own
-  row and the call row stays `unavailable` (a result row whose `tool_call_id` has no matching
-  call row on the same page). Worth revisiting if it bites.
+- The queued-prompt ambiguity is not fixed: a result whose `tool_call_id` follows a user row
+  that may be a queued prompt inside the running turn is rendered as `Unpaired result`, and the
+  earlier call stays unresolved. Exact folding needs history metadata for queued prompts or
+  stable tool UIDs (out of scope). A page boundary alone no longer splits a call from its
+  result: the newest-page and older-page merges fold it back.
 - Loaded history is never dropped: offscreen rows become measured spacers (`MeasuredRow`),
   but every loaded page keeps its rows. The `content-visibility: auto` idea from the
   Rendering decision is not implemented.
-- A cold attach rebuilds the agent (about 10 s here); the composer stays disabled with a
-  "Connecting to gateway…" banner until `session.resume` returns.
+- A cold attach rebuilds the agent (about 10 s here); the composer stays disabled until
+  `session.resume` and the history read land, with the "Loading conversation…" overlay on an
+  empty transcript.
 
 References:
 - <https://hermes-agent.nousresearch.com/docs/developer-guide/gateway-local-sessions>

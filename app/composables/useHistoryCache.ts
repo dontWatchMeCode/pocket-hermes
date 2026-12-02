@@ -1,4 +1,4 @@
-import type { HistoryPage } from '~~/shared/chat'
+import { historyUrl, type HistoryPage } from '~~/shared/chat'
 
 // Client-only memo of one history page per session: returning to a chat paints the last
 // 100 rows immediately instead of waiting for the round trip. Nothing here runs on the
@@ -7,10 +7,17 @@ const pages = new Map<string, HistoryPage>()
 const requested = new Map<string, number>()
 const inflight = new Map<string, Promise<HistoryPage>>()
 const MAX_PAGES = 12
+const HISTORY_TIMEOUT_MS = 20_000
 let sequence = 0
 
 export function cachedHistory(id: string): HistoryPage | undefined {
   return pages.get(id)
+}
+
+export async function fetchHistoryPage(id: string, offset?: number | null): Promise<HistoryPage> {
+  const response = await fetch(historyUrl(id, offset), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS) })
+  if (!response.ok) throw new Error(`history ${response.status}`)
+  return response.json()
 }
 
 /**
@@ -19,11 +26,8 @@ export function cachedHistory(id: string): HistoryPage | undefined {
  */
 export async function fetchHistory(id: string): Promise<HistoryPage> {
   const order = ++sequence
-  const request = fetch(`/api/sessions/${encodeURIComponent(id)}/messages`, { headers: { accept: 'application/json' } })
-    .then((response) => {
-      if (!response.ok) throw new Error(`history ${response.status}`)
-      return response.json() as Promise<HistoryPage>
-    })
+  // A request that never answers must end in the retryable history error, not an endless spinner.
+  const request = fetchHistoryPage(id)
     .then((page) => {
       // A slower, older request (e.g. a hover prefetch) must not replace a newer page.
       if ((requested.get(id) ?? 0) > order) return page

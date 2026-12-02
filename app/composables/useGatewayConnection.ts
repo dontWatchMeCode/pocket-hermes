@@ -40,15 +40,29 @@ function scheduleReconnect() {
   }, reconnectBackoffDelayMs(Math.max(0, attempts - 1)))
 }
 
+/**
+ * All ladder accounting happens here: a socket that had been up long enough resets it, a socket
+ * that died right after the handshake still climbs, so an accept-then-close proxy cannot turn
+ * into a redial storm. One dial = one step, however many ways it reports failing.
+ */
+function countFailure() {
+  if (!failureCounted) {
+    attempts = nextAttemptCount(attempts, openedAt, Date.now(), RECONNECT_STABLE_OPEN_MS)
+    failureCounted = true
+  }
+  openedAt = null
+}
+
 function ensureClient(): JsonRpcGatewayClient {
   if (client) return client
   client = new JsonRpcGatewayClient({
     // The vendored client reports a state string only; keep the close frame so the bar can
     // say "403/1013 …" instead of a generic "disconnected".
     socketFactory: (url) => {
+      const generation = openGeneration
       const socket = new WebSocket(url)
       socket.addEventListener('close', (event) => {
-        lastClose = { code: event.code, reason: event.reason }
+        if (generation === openGeneration) lastClose = { code: event.code, reason: event.reason }
       })
       return socket
     }
@@ -58,14 +72,7 @@ function ensureClient(): JsonRpcGatewayClient {
     // A deliberate suspend is not a failure: no error, no backoff, no reconnect.
     if (suspended) return
     live = false
-    // All ladder accounting happens here: a socket that had been up long enough resets it,
-    // a socket that died right after the handshake still climbs, so an accept-then-close
-    // proxy cannot turn into a redial storm. One dial = one step.
-    if (!failureCounted) {
-      attempts = nextAttemptCount(attempts, openedAt, Date.now(), RECONNECT_STABLE_OPEN_MS)
-      failureCounted = true
-    }
-    openedAt = null
+    countFailure()
     fanout('disconnected')
     scheduleReconnect()
   })
@@ -89,7 +96,8 @@ export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
   const generation = ++openGeneration
   // A new dial starts a new failure streak; `closed` after `error` is still the same dial.
   failureCounted = false
-  const attempt = openGateway(current)
+  lastClose = null
+  const attempt = openGateway(current, gatewayCloseReason)
     .then(() => {
       if (generation !== openGeneration || suspended) throw new Error('Gateway attempt superseded')
       live = true
@@ -97,6 +105,15 @@ export async function ensureGateway(): Promise<JsonRpcGatewayClient> {
       openedAt = Date.now()
       fanout('connected')
       return current
+    })
+    .catch((error: unknown) => {
+      // A failed dial that reported no close of its own must still climb and redial; one that
+      // did already has its retry scheduled.
+      if (generation === openGeneration && !suspended) {
+        countFailure()
+        scheduleReconnect()
+      }
+      throw error
     })
     .finally(() => {
       if (generation === openGeneration) opening = undefined
@@ -113,7 +130,7 @@ export async function gatewayRequest<T>(method: string, params: Record<string, u
 /** Drop the current socket so `ensureGateway()` dials a fresh one. */
 export function invalidateGateway(message = 'Reconnect requested') {
   live = false
-  openedAt = null
+  // `openedAt` stays for the close this causes: a healthy socket's uptime resets the ladder.
   // Retire an in-flight handshake too, or the next `ensureGateway()` awaits the doomed dial.
   openGeneration++
   opening = undefined
