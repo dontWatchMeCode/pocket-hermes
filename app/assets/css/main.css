@@ -204,24 +204,14 @@ html.dark .shiki span {
   --enter-open: 100ms;
 }
 
-/* LoadingDots: dots one diameter wide, 1.8 diameters apart. The first grows in, the middle
-   two step right, the last shrinks out — a seamless loop. */
+/* LoadingIndicator: each disc grows from nothing to the full box while fading out. */
 @theme {
-  --animate-ellipsis-in: ellipsis-in 0.6s infinite;
-  --animate-ellipsis-step: ellipsis-step 0.6s infinite;
-  --animate-ellipsis-out: ellipsis-out 0.6s infinite;
+  --animate-ripple: ripple 2s ease-in-out infinite;
 }
 
-@keyframes ellipsis-in {
-  from { transform: scale(0); }
-}
-
-@keyframes ellipsis-step {
-  to { transform: translateX(180%); }
-}
-
-@keyframes ellipsis-out {
-  to { transform: scale(0); }
+@keyframes ripple {
+  0%, 100% { transform: scale(0); opacity: 1; }
+  50% { transform: scale(1); opacity: 0; }
 }
 
 @keyframes enter-fade {

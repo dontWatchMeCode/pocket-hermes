@@ -129,7 +129,7 @@ watch(() => mock.value, (on) => {
         role="status"
         aria-label="Loading"
       >
-        <LoadingDots class="size-10" />
+        <LoadingIndicator class="size-10" />
       </div>
     </Transition>
   </div>

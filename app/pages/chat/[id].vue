@@ -544,7 +544,7 @@ onBeforeUnmount(() => {
         aria-live="polite"
       >
         <div class="mx-auto flex w-full max-w-[450px] items-start gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2 text-sm shadow-lg">
-          <LoadingDots class="mt-0.5 size-4 text-neutral-400" />
+          <LoadingIndicator class="mt-0.5 size-4 text-neutral-400" />
           <!-- Width stays fixed; long errors wrap and the bar grows in height only. -->
           <p class="min-w-0 flex-1 whitespace-pre-wrap break-words text-neutral-300">
             {{ mock ? 'Simulated disconnect — nothing was contacted.' : (error?.message ?? 'Reconnecting to the gateway…') }}
@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
         class="absolute inset-0 flex items-center justify-center gap-2 bg-(--ui-bg) text-sm text-neutral-400"
         aria-live="polite"
       >
-        <LoadingDots class="size-4" />
+        <LoadingIndicator class="size-4" />
         Loading conversation…
       </div>
     </div>

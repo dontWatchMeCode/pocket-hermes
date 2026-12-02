@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
           class="mb-0.5 rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :disabled="!canSend"
         >
-          <LoadingDots v-if="sending" class="size-4" />
+          <LoadingIndicator v-if="sending" class="size-4" />
         </UButton>
       </div>
     </div>
