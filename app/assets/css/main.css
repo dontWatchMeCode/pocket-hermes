@@ -206,12 +206,12 @@ html.dark .shiki span {
 
 /* LoadingIndicator: each disc grows from nothing to the full box while fading out. */
 @theme {
-  --animate-ripple: ripple 2s ease-in-out infinite;
+  --animate-ripple: ripple 1s ease-in infinite;
 }
 
 @keyframes ripple {
-  0%, 100% { transform: scale(0); opacity: 1; }
-  50% { transform: scale(1); opacity: 0; }
+  from { transform: scale(0); opacity: 1; }
+  to { transform: scale(1); opacity: 0; }
 }
 
 @keyframes enter-fade {
