@@ -68,6 +68,26 @@ export function toolTitle(name: string) {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/**
+ * How each newly added row enters: rows above everything already shown are an older page
+ * when one `prepended` (fade only; the scroll hold anchors them), rows below it are the live
+ * turn (open). Other new ids are renamed or expanded rows that were already there and stay
+ * still. `chrome` rows (history, working) come and go on their own and anchor nothing.
+ */
+export function rowEntrances(previous: readonly string[], next: readonly string[], chrome: ReadonlySet<string>, prepended: boolean) {
+  const known = new Set(previous.filter(id => !chrome.has(id)))
+  const entrances = new Map<string, 'open' | 'fade'>()
+  const first = next.findIndex(id => known.has(id))
+  if (first === -1) return entrances
+  const last = next.findLastIndex(id => known.has(id))
+  next.forEach((id, index) => {
+    if (known.has(id) || (chrome.has(id) && index < first)) return
+    if (index > last) entrances.set(id, 'open')
+    else if (index < first && prepended) entrances.set(id, 'fade')
+  })
+  return entrances
+}
+
 /** Collapses text to one line for a collapsed row; CSS truncates it to the width. */
 export function oneLine(text: string) {
   return text.replace(/\s+/g, ' ').trim()

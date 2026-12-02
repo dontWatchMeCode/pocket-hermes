@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { resumeGateway, suspendGateway } from '~/composables/useGatewayConnection'
 
-const { groups, error: sessionsError } = useSessions()
+const { groups, error: sessionsError, pending: sessionsPending } = useSessions()
+const { loaded: pinsLoaded } = usePins()
 const { statuses } = useActiveSessions()
 const readonly = useReadOnly()
 const route = useRoute()
@@ -31,6 +32,13 @@ function toggleMock() {
   if (!id) return
   return navigateTo(`/chat/${id}${mock.value ? '' : '?mock=1'}`)
 }
+
+// First load only: pins land after the list and would push it down, so cover the app until
+// both are in. A later sessions refresh updates in place.
+const booted = ref(false)
+watchEffect(() => {
+  if (!sessionsPending.value && pinsLoaded.value) booted.value = true
+})
 
 watch(() => route.fullPath, () => {
   drawerOpen.value = false
@@ -113,5 +121,16 @@ watch(() => mock.value, (on) => {
         <slot />
       </main>
     </div>
+
+    <Transition leave-active-class="transition-opacity duration-(--enter-fade)" leave-to-class="opacity-0">
+      <div
+        v-if="!booted"
+        class="fixed inset-0 z-50 grid place-items-center bg-(--ui-bg) text-neutral-400"
+        role="status"
+        aria-label="Loading"
+      >
+        <UIcon name="i-lucide-loader-circle" class="size-5 motion-safe:animate-spin" />
+      </div>
+    </Transition>
   </div>
 </template>

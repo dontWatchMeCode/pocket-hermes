@@ -197,6 +197,37 @@ html.dark .shiki span {
   margin: 0.125rem 0 0.75rem 0.25rem;
 }
 
+/* Entrances stay short: they hide a settle, they are not decoration. Opacity only for
+   anything the scroll hold is anchoring, so it never moves layout. */
+:root {
+  --enter-fade: 50ms;
+  --enter-open: 100ms;
+}
+
+@keyframes enter-fade {
+  from { opacity: 0; }
+}
+
+/* Grid rows interpolate 0fr → 1fr everywhere (height: auto does not on Safari). */
+@keyframes enter-open {
+  from { grid-template-rows: 0fr; opacity: 0; }
+}
+
+@utility enter-fade {
+  animation: enter-fade var(--enter-fade) ease-out;
+}
+
+@utility enter-open {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: enter-open var(--enter-open) ease-out;
+
+  & > * {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;

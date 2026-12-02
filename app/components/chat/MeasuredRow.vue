@@ -9,7 +9,10 @@ const props = defineProps<{
   expanded: boolean
   defer: boolean
   active: boolean
+  enter?: 'open' | 'fade'
 }>()
+// Read once: the entrance belongs to the row's arrival, not to un-parking it later.
+const entrance = ref(props.enter)
 const wrapper = useTemplateRef<HTMLElement>('wrapper')
 const content = useTemplateRef<HTMLElement>('content')
 const rendered = ref(true)
@@ -80,7 +83,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="wrapper" :data-parked="!rendered" :style="!rendered ? { height: `${height}px` } : !ready && height ? { minHeight: `${height}px` } : undefined">
+  <div
+    ref="wrapper"
+    :data-parked="!rendered"
+    :class="{ 'enter-open': entrance === 'open', 'enter-fade': entrance === 'fade' }"
+    :style="!rendered ? { height: `${height}px` } : !ready && height ? { minHeight: `${height}px` } : undefined"
+    @animationend.self="entrance = undefined"
+  >
     <div
       v-if="rendered"
       ref="content"

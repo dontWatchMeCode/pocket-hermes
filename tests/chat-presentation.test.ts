@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ChatMessage } from '../shared/chat.ts'
-import { activitySummary, conversationMessages, isActivityPart, oneLine, toolPreview, toolTitle, transcriptRows } from '../shared/chat-presentation.ts'
+import { activitySummary, conversationMessages, isActivityPart, oneLine, rowEntrances, toolPreview, toolTitle, transcriptRows } from '../shared/chat-presentation.ts'
 
 test('stored assistant segments form one turn without changing transport/history messages', () => {
   const messages: ChatMessage[] = [
@@ -97,4 +97,19 @@ test('a huge assistant turn becomes one row per part, not a single growing conta
   const rows = transcriptRows(conversationMessages(messages), new Set())
   assert.equal(rows.length, 300)
   assert.equal(rows.every(row => row.type === 'text'), true)
+})
+
+test('new rows fade in above what is shown, open below it, and stay still in between', () => {
+  const chrome = new Set(['history', 'working'])
+  const entrances = (previous: string[], next: string[], prepended = false) => Object.fromEntries(rowEntrances(previous, next, chrome, prepended))
+  // Older page under the history row; the live turn replaces the working row at the tail.
+  assert.deepEqual(
+    entrances(['history', 'a', 'b', 'working'], ['history', 'x', 'y', 'a', 'b', 'c'], true),
+    { x: 'fade', y: 'fade', c: 'open' }
+  )
+  // A turn renamed by the next user message, and an expanded group, are not arrivals.
+  assert.deepEqual(entrances(['group:turn-tail', 'a'], ['group:turn-before-u', 'a', 'u']), { u: 'open' })
+  assert.deepEqual(entrances(['g', 'a'], ['g', 'g:0', 'g:1', 'a']), {})
+  assert.deepEqual(entrances(['a'], ['a', 'working']), { working: 'open' })
+  assert.deepEqual(entrances([], ['a']), {})
 })

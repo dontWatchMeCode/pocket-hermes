@@ -1,4 +1,5 @@
 const pinned = () => useState<string[]>('pinnedChats', () => [])
+const loaded = () => useState('pinsLoaded', () => false)
 let loading: Promise<void> | undefined
 
 async function load() {
@@ -7,7 +8,10 @@ async function load() {
       pinned().value = result.ids
     })
     .catch(() => undefined)
-    .finally(() => { loading = undefined })
+    .finally(() => {
+      loading = undefined
+      loaded().value = true
+    })
   return loading
 }
 
@@ -35,5 +39,5 @@ export function usePins() {
     }
   }
 
-  return { pinned: ids, toggle }
+  return { pinned: ids, loaded: loaded(), toggle }
 }

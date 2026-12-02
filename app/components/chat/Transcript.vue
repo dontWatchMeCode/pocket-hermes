@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
-import { activitySummary, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
+import { activitySummary, rowEntrances, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
 import { HistoryEdge } from '~~/shared/history-edge'
 import { NearObserver } from '~/utils/near-observer'
 
@@ -41,6 +41,31 @@ const rows = computed<Row[]>(() => [
   ...transcriptRows(props.messages, openGroups),
   ...(props.thinking ? [{ id: 'working', type: 'working' as const }] : [])
 ])
+const CHROME = new Set(['history', 'working'])
+// Filled before render, read once by each new row's setup; rows present at mount just show.
+let entrances = new Map<string, 'open' | 'fade'>()
+watch([() => rows.value.map(row => row.id), () => props.messages[0]?.keys[0]], ([next, part], [previous, previousPart]) => {
+  entrances = rowEntrances(previous, next, CHROME, !!previousPart && part !== previousPart)
+}, { flush: 'pre' })
+
+// The first paint has every assistant row empty until its Markdown resolves, then the rows
+// grow and the view re-pins to the bottom. Keep it invisible until that settles (or a cap
+// passes, so a slow chunk never leaves it blank), then fade in.
+const revealed = ref(false)
+let unsettled = rows.value.filter(row => row.type === 'text' && row.role === 'assistant').length
+let revealTimer: ReturnType<typeof setTimeout> | undefined
+const REVEAL_CAP_MS = 300
+
+function reveal() {
+  if (revealed.value) return
+  clearTimeout(revealTimer)
+  cancelAnimationFrame(frame)
+  frame = requestAnimationFrame(async () => {
+    if (!interacted) await toBottom()
+    revealed.value = true
+  })
+}
+
 // An older page can join the first turn without changing its row (a long tool turn cut
 // mid-way), so detect prepends by the first source part instead.
 const firstPart = computed(() => props.messages[0]?.keys[0])
@@ -130,6 +155,10 @@ defineExpose({ toBottom })
 function markdownReady() {
   // Initial Markdown setup is async. Finish opening at the latest message, but
   // never drag a reader back down if they started navigating in the meantime.
+  if (!revealed.value) {
+    if (--unsettled <= 0) reveal()
+    return
+  }
   if (!interacted) scheduleBottom()
 }
 
@@ -187,9 +216,12 @@ onMounted(() => {
     near.value = new NearObserver(viewport.value, '800px')
   }
   void toBottom()
+  if (unsettled > 0) revealTimer = setTimeout(reveal, REVEAL_CAP_MS)
+  else reveal()
 })
 onBeforeUnmount(() => {
   release()
+  clearTimeout(revealTimer)
   cancelAnimationFrame(frame)
   resize?.disconnect()
   near.value?.disconnect()
@@ -211,7 +243,7 @@ onBeforeUnmount(() => {
     @keydown="navigate"
     @scroll.passive="onScroll"
   >
-    <div ref="content" class="chat-lane py-5 text-[15px] leading-6">
+    <div ref="content" class="chat-lane py-5 text-[15px] leading-6" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="row in rows"
         :key="row.id"
@@ -222,6 +254,7 @@ onBeforeUnmount(() => {
         :expanded="row.type === 'group' ? row.open : openDetails.has(row.id)"
         :defer="row.type === 'text' && row.role === 'assistant'"
         :active="active(row)"
+        :enter="entrances.get(row.id)"
         :data-row-key="row.id"
         :data-row-type="row.type"
         data-message
