@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
       >
         <div v-if="row.type === 'history'" class="flex min-h-13 items-center justify-center text-sm text-(--chat-muted)" aria-live="polite">
           <span v-if="loadingOlder" class="flex items-center gap-2">
-            <LoadingDot class="size-4" />
+            <LoadingDots class="size-4" />
             Loading older messages…
           </span>
           <button
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-else class="flex items-center gap-2 px-1 pb-5 text-sm text-(--chat-muted)" role="status">
-          <LoadingDot class="size-4" />
+          <LoadingDots class="size-4" />
           Working…
         </div>
       </ChatMeasuredRow>

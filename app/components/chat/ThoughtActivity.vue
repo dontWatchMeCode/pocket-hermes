@@ -8,7 +8,7 @@ defineEmits<{ 'update:open': [value: boolean] }>()
 <template>
   <details :open @toggle="$emit('update:open', ($event.target as HTMLDetailsElement).open)">
     <summary class="activity-row-summary">
-      <LoadingDot v-if="streaming" class="size-3.5" />
+      <LoadingDots v-if="streaming" class="size-3.5" />
       <span class="shrink-0 font-medium text-(--ui-text)">{{ streaming ? 'Thinking' : 'Thought' }}</span>
       <span class="min-w-0 truncate">{{ oneLine(text) }}</span>
     </summary>

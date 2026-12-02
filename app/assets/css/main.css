@@ -204,12 +204,24 @@ html.dark .shiki span {
   --enter-open: 100ms;
 }
 
+/* LoadingDots: dots one diameter wide, 1.8 diameters apart. The first grows in, the middle
+   two step right, the last shrinks out — a seamless loop. */
 @theme {
-  --animate-pulse-dot: pulse-dot 0.9s ease-in-out infinite alternate;
+  --animate-ellipsis-in: ellipsis-in 0.6s infinite;
+  --animate-ellipsis-step: ellipsis-step 0.6s infinite;
+  --animate-ellipsis-out: ellipsis-out 0.6s infinite;
 }
 
-@keyframes pulse-dot {
-  from { transform: scale(0.6); opacity: 0.4; }
+@keyframes ellipsis-in {
+  from { transform: scale(0); }
+}
+
+@keyframes ellipsis-step {
+  to { transform: translateX(180%); }
+}
+
+@keyframes ellipsis-out {
+  to { transform: scale(0); }
 }
 
 @keyframes enter-fade {

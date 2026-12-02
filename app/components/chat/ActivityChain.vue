@@ -16,7 +16,7 @@ const summary = computed(() => activitySummary(props.entries.map(entry => entry.
       @click="$emit('toggle')"
     >
       <UIcon name="i-lucide-chevron-right" class="size-3.5 shrink-0 transition-transform motion-reduce:transition-none" :class="{ 'rotate-90': open }" />
-      <LoadingDot v-if="summary.running" class="size-3.5" />
+      <LoadingDots v-if="summary.running" class="size-3.5" />
       <span class="max-w-full truncate font-medium">{{ summary.label }}</span>
       <span v-if="!summary.running && summary.names" class="truncate font-medium">{{ summary.names }}</span>
       <span v-if="summary.issues" class="shrink-0 text-amber-500">{{ summary.issues }}</span>

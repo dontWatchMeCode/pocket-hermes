@@ -15,7 +15,7 @@ const output = computed(() => displayValue(props.tool.output))
 <template>
   <details :open data-testid="tool-activity" @toggle="$emit('update:open', ($event.target as HTMLDetailsElement).open)">
     <summary class="activity-row-summary">
-      <LoadingDot v-if="running" class="size-3.5" />
+      <LoadingDots v-if="running" class="size-3.5" />
       <span v-if="running" class="sr-only">Running:</span>
       <span class="shrink-0 font-medium" :class="tool.state === 'failed' ? 'text-(--ui-error)' : 'text-(--ui-text)'">{{ title }}</span>
       <span v-if="preview" class="min-w-0 truncate font-mono text-xs">{{ preview }}</span>
