@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
-import { activitySummary, markdownToPlain, rowEntrances, toolPreview, toolTitle, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
+import { activitySummary, rowEntrances, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
 import { HistoryEdge } from '~~/shared/history-edge'
 import { NearObserver } from '~/utils/near-observer'
 
@@ -144,19 +144,6 @@ watch(replying, (now, before) => {
   announcement.value = now ? 'Hermes is working…' : before ? 'Reply finished' : ''
 })
 
-/** What a parked row still offers screen readers and Find while its markup is gone. */
-function plainText(row: Row) {
-  if (row.type === 'text') return row.role === 'assistant' ? markdownToPlain(row.part.text) : row.part.text
-  if (row.type === 'activity') return row.part.type === 'reasoning'
-    ? `Thought: ${row.part.text}`
-    : `${toolTitle(row.part.data.name)} ${toolPreview(row.part.data)}`
-  if (row.type === 'group') {
-    const summary = activitySummary(row.entries.map(entry => entry.part))
-    return [summary.label, summary.names, summary.issues].filter(Boolean).join('. ')
-  }
-  return ''
-}
-
 function toggleGroup(row: Extract<TranscriptRow, { type: 'group' }>) {
   for (const entry of row.entries) {
     if (row.open) openGroups.delete(entry.key)
@@ -283,7 +270,6 @@ onBeforeUnmount(() => {
         :defer="row.type === 'text' && row.role === 'assistant'"
         :active="active(row)"
         :enter="entrances.get(row.id)"
-        :text="plainText(row)"
         :data-row-key="row.id"
         :data-row-type="row.type"
         data-message

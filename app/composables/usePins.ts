@@ -1,15 +1,26 @@
+import { replayPins, type PinChange } from '~~/shared/pins'
+
 const pinned = () => useState<string[]>('pinnedChats', () => [])
 const loaded = () => useState('pinsLoaded', () => false)
-// Writes go out one at a time: each response is the whole list, so overlapping writes could
-// land out of order and undo a newer choice. Every click still shows at once.
+
+// What the list shows is the server's last word with the clicks still in flight replayed on
+// top. Writes go out one at a time (each answer is the whole list, so overlapping ones could
+// land out of order); any answer — a write, a failure, a reload — rebuilds from that.
+// Client only: loads start on mount and writes on click.
+let confirmed: string[] = []
+const pending: PinChange[] = []
 let writes: Promise<void> = Promise.resolve()
-let queued = 0
 let loading: Promise<void> | undefined
+
+function rebuild() {
+  pinned().value = replayPins(confirmed, pending)
+}
 
 async function load() {
   loading ??= $fetch<{ ids: string[] }>('/api/pins', { timeout: 5000 })
     .then((result) => {
-      pinned().value = result.ids
+      confirmed = result.ids
+      rebuild()
     })
     .catch(() => undefined)
     .finally(() => {
@@ -31,24 +42,19 @@ export function usePins() {
     void load()
   })
 
-  const apply = (list: string[], id: string, pin: boolean) =>
-    pin ? [id, ...list.filter(item => item !== id)] : list.filter(item => item !== id)
-
   function toggle(id: string) {
-    const pinnedNow = !ids.value.includes(id)
-    ids.value = apply(ids.value, id, pinnedNow)
-    queued++
+    const change: PinChange = { id, pin: !ids.value.includes(id) }
+    pending.push(change)
+    rebuild()
     writes = writes.then(async () => {
       try {
-        const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'POST', body: { id, pinned: pinnedNow } })
-        // A later click is still queued: its optimistic state is newer than this answer.
-        if (queued === 1) ids.value = saved.ids
+        const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'POST', body: { id, pinned: change.pin } })
+        confirmed = saved.ids
       } catch {
-        // Undo only this click, never a newer one.
-        ids.value = apply(ids.value, id, !pinnedNow)
-        toast.add({ title: pinnedNow ? 'Could not pin chat' : 'Could not unpin chat', color: 'error', icon: 'i-lucide-pin-off' })
+        toast.add({ title: change.pin ? 'Could not pin chat' : 'Could not unpin chat', color: 'error', icon: 'i-lucide-pin-off' })
       } finally {
-        queued--
+        pending.splice(pending.indexOf(change), 1)
+        rebuild()
       }
     })
     return writes

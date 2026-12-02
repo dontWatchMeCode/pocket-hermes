@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="relative flex min-h-0 flex-1 flex-col">
+    <div class="relative flex min-h-[calc(var(--app-height)*0.25)] flex-1 flex-col">
       <ChatTranscript
         v-if="showTranscript"
         ref="transcript"
@@ -592,9 +592,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Cards and notices share one capped, scrollable band: however many stack up, the
-         transcript keeps a share of the screen and the composer stays on it. -->
-    <div class="chat-lane max-h-[calc(var(--app-height)*0.3)] shrink-0 overflow-y-auto overscroll-contain px-3 sm:px-6">
+    <!-- One height budget below the transcript, which keeps at least a quarter of the screen:
+         this band and the composer's lists shrink and scroll; the input row never does. -->
+    <div class="chat-lane max-h-[calc(var(--app-height)*0.4)] overflow-y-auto overscroll-contain px-3 sm:px-6">
       <div
         v-if="!mock && recovering"
         class="pb-2 text-sm text-neutral-400"

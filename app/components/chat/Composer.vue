@@ -192,7 +192,7 @@ onBeforeUnmount(() => {
 
 <template>
   <form
-    class="chat-lane sticky bottom-0 shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
+    class="chat-lane sticky bottom-0 flex min-h-0 flex-col px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
     @submit.prevent="send"
     @dragover="onDragOver"
     @dragenter="onDragEnter"
@@ -200,14 +200,14 @@ onBeforeUnmount(() => {
     @drop="onDrop"
   >
     <div
-      class="flex flex-col gap-1.5 rounded-[1.75rem] border bg-(--chat-panel) px-2 py-1.5 transition-colors focus-within:border-(--ui-border-accented)"
+      class="flex min-h-0 flex-col gap-1.5 rounded-[1.75rem] border bg-(--chat-panel) px-2 py-1.5 transition-colors focus-within:border-(--ui-border-accented)"
       :class="dragging ? 'border-(--ui-primary)' : 'border-(--ui-border)'"
     >
       <div
         v-if="suggestionsOpen || suggestionsLoading"
         id="composer-suggestions"
         ref="suggestionList"
-        class="max-h-[min(14rem,calc(var(--app-height)*0.25))] overflow-y-auto border-b border-(--ui-border) pb-1"
+        class="max-h-[min(14rem,calc(var(--app-height)*0.25))] min-h-0 overflow-y-auto border-b border-(--ui-border) pb-1"
         role="listbox"
         aria-label="Completions"
         :aria-busy="suggestionsLoading"
@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Chips stay above the text so the input never jumps when a file is added. -->
-      <div v-if="chips.length" class="flex max-h-[calc(var(--app-height)*0.15)] flex-wrap gap-1.5 overflow-y-auto pt-0.5" data-testid="composer-attachments">
+      <div v-if="chips.length" class="flex max-h-[calc(var(--app-height)*0.15)] min-h-0 flex-wrap gap-1.5 overflow-y-auto pt-0.5" data-testid="composer-attachments">
         <div
           v-for="item in chips"
           :key="item.id"
@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="flex items-end gap-2">
+      <div class="flex shrink-0 items-end gap-2">
         <input
           ref="fileInput"
           type="file"
@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
         />
 
         <UButton
-          v-if="busy && !commandLine"
+          v-if="busy"
           icon="i-lucide-square"
           color="neutral"
           variant="solid"
@@ -332,8 +332,9 @@ onBeforeUnmount(() => {
           class="size-10 justify-center rounded-full"
           @click="emit('stop')"
         />
+        <!-- Mid-turn, a slash command can still run: Send joins Stop instead of replacing it. -->
         <UButton
-          v-else
+          v-if="!busy || commandLine"
           type="submit"
           :icon="sending ? undefined : 'i-lucide-arrow-up'"
           color="neutral"

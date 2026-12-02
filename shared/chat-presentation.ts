@@ -88,20 +88,6 @@ export function rowEntrances(previous: readonly string[], next: readonly string[
   return entrances
 }
 
-/**
- * Markdown as it reads aloud: link and image text without URLs, no emphasis, heading, quote,
- * list or fence markers. Only for a parked row's stand-in, not for display.
- */
-export function markdownToPlain(text: string) {
-  return text
-    .replace(/^```.*$/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, '')
-    .replace(/(\*\*|__|\*|_|~~|`)(\S(?:.*?\S)?)\1/g, '$2')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
 /** Collapses text to one line for a collapsed row; CSS truncates it to the width. */
 export function oneLine(text: string) {
   return text.replace(/\s+/g, ' ').trim()

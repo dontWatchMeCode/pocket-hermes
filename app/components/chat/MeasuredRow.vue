@@ -10,14 +10,15 @@ const props = defineProps<{
   defer: boolean
   active: boolean
   enter?: 'open' | 'fade'
-  /** Plain text kept for screen readers and Find while the row is parked. */
-  text?: string
 }>()
 // Read once: the entrance belongs to the row's arrival, not to un-parking it later.
 const entrance = ref(props.enter)
 const wrapper = useTemplateRef<HTMLElement>('wrapper')
 const content = useTemplateRef<HTMLElement>('content')
 const rendered = ref(true)
+// The rendered text, taken as the row parks: screen readers and Find keep the words (code
+// verbatim) while the markup is gone. Read only here, so on-screen rows pay nothing.
+const parkedText = ref('')
 const height = ref<number>()
 const near = ref(true)
 const ready = ref(!props.defer)
@@ -35,6 +36,7 @@ function measure() {
     // An eager image has no final height until loaded; keep it mounted until then. A lazy
     // one never loads this far away, and re-renders before it comes into view.
     if ([...element.querySelectorAll('img')].some(image => !image.complete && image.loading !== 'lazy')) return
+    parkedText.value = element.innerText
     rendered.value = false
   })
 }
@@ -102,8 +104,8 @@ onBeforeUnmount(() => {
     >
       <slot :settled="settled" />
     </div>
-    <div v-else-if="text" class="sr-only whitespace-pre-wrap">
-      {{ text }}
+    <div v-else-if="parkedText" class="sr-only whitespace-pre-wrap">
+      {{ parkedText }}
     </div>
   </div>
 </template>
