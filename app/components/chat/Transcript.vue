@@ -319,7 +319,12 @@ onBeforeUnmount(() => {
             @update:open="toggleDetail(row.id, $event)"
           />
         </div>
-        <div v-else-if="row.type === 'text'" class="flex min-w-0 pb-3" :class="row.role === 'user' ? 'justify-end' : ''">
+        <!-- Assistant text has no panel, so separate replies get twice the gap to read apart. -->
+        <div
+          v-else-if="row.type === 'text'"
+          class="flex min-w-0"
+          :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
+        >
           <div class="chat-bubble" :class="row.role === 'user' ? 'chat-bubble-user max-w-[88%] sm:max-w-[78%]' : 'chat-bubble-assistant'">
             <Suspense v-if="row.role === 'assistant'" @resolve="settled(); markdownReady()">
               <ChatComark

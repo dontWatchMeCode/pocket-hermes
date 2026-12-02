@@ -444,7 +444,8 @@ scope 3 (UI) are not started and not certified.
   default to one-line previews; native `<details>` opens their full input/result or text.
   User turns sit right in rounded bubbles; assistant turns sit left on the page background,
   aligned with the activity rows, with no panel of their own.
-  Bubble text is 15px/1.5 with 8px × 12px padding and 12px between bubbles; inside a bubble
+  Bubble text is 15px/1.5 with 8px × 12px padding and 12px after a user bubble, 24px after
+  assistant text (no panel, so separate replies need the room); inside a bubble
   Nuxt UI's prose margins are stripped for one rhythm (blocks 8px apart, 16px above a
   heading, list items tight, code and tables 14px) so a reply reads as conversation.
   The composer shares the lane
