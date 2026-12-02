@@ -107,6 +107,11 @@ test('new rows fade in above what is shown, open below it, and stay still in bet
     entrances(['history', 'a', 'b', 'working'], ['history', 'x', 'y', 'a', 'b', 'c'], true),
     { x: 'fade', y: 'fade', c: 'open' }
   )
+  // An older page joining the first turn lands below its (unchanged) group header.
+  assert.deepEqual(
+    entrances(['history', 'group:t', 'p:1', 'u'], ['history', 'o', 'group:t', 'p:0', 'p:1', 'u'], true),
+    { 'o': 'fade', 'p:0': 'fade' }
+  )
   // A turn renamed by the next user message, and an expanded group, are not arrivals.
   assert.deepEqual(entrances(['group:turn-tail', 'a'], ['group:turn-before-u', 'a', 'u']), { u: 'open' })
   assert.deepEqual(entrances(['g', 'a'], ['g', 'g:0', 'g:1', 'a']), {})
