@@ -443,9 +443,9 @@ scope 3 (UI) are not started and not certified.
   distinct tool names and `failed`/`stopped`/`unavailable` counts. Expanded tool/thought rows
   default to one-line previews; native `<details>` opens their full input/result or text.
   Source text parts render in rounded bubbles; user turns sit right, assistant turns left.
-  Bubble text is 14px/1.5 with 8px × 12px padding and 12px between bubbles; inside a bubble
+  Bubble text is 15px/1.5 with 8px × 12px padding and 12px between bubbles; inside a bubble
   Nuxt UI's prose margins are stripped for one rhythm (blocks 8px apart, 16px above a
-  heading, list items tight, code and tables 13px) so a reply reads as conversation.
+  heading, list items tight, code and tables 14px) so a reply reads as conversation.
   The composer shares the lane
   with a rounded field, and the new-chat page centres its composer under the prompt.
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as

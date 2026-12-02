@@ -91,7 +91,7 @@ html.dark .shiki span {
   min-width: 0;
   padding: 0.5rem 0.75rem;
   border-radius: 1.125rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -165,9 +165,9 @@ html.dark .shiki span {
   letter-spacing: -0.01em;
 }
 
-.chat-bubble h1 { font-size: 1.125rem; }
-.chat-bubble h2 { font-size: 1rem; }
-.chat-bubble :is(h3, h4, h5, h6) { font-size: 0.9375rem; }
+.chat-bubble h1 { font-size: 1.2rem; }
+.chat-bubble h2 { font-size: 1.075rem; }
+.chat-bubble :is(h3, h4, h5, h6) { font-size: 1rem; }
 
 .chat-bubble li {
   padding-inline-start: 0.25rem;
@@ -181,7 +181,7 @@ html.dark .shiki span {
 .chat-bubble ol { list-style: decimal; }
 
 .chat-bubble :is(pre, table, blockquote) {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 

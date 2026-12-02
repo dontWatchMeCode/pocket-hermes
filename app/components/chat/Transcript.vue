@@ -258,7 +258,7 @@ onBeforeUnmount(() => {
     <p class="sr-only" role="status">
       {{ announcement }}
     </p>
-    <div ref="content" class="chat-lane py-3 text-sm leading-normal" :class="revealed ? 'enter-fade' : 'opacity-0'">
+    <div ref="content" class="chat-lane py-3 text-[15px] leading-normal" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="row in rows"
         :key="row.id"
