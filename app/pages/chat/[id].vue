@@ -489,29 +489,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <!-- Equal flexible sides centre the title; when space runs out the title truncates
-         instead of sliding under the controls. -->
-    <header class="hidden min-h-16 items-center gap-3 px-6 py-3 md:flex">
-      <div class="flex-1 basis-0" />
-      <h1 class="flex min-w-0 items-center gap-2 rounded-full border border-(--ui-border) bg-(--chat-panel) px-3.5 py-1.5 text-[13px] font-medium">
-        <UIcon name="i-lucide-message-circle" class="size-3.5 shrink-0 text-(--chat-muted)" />
-        <span class="truncate">{{ title }}</span>
-      </h1>
-      <div class="flex flex-1 basis-0 items-center justify-end gap-2">
-        <button
-          type="button"
-          class="relative grid size-6 shrink-0 place-items-center rounded-md tap-target text-neutral-400 transition-colors hover:bg-white/5 hover:text-white"
-          :aria-label="mock ? 'Exit mock chat' : 'Open mock chat'"
-          :title="mock ? 'Exit mock chat' : 'Mock chat: fixtures, no gateway'"
-          @click="toggleMock"
-        >
-          <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-3.5" />
-        </button>
-        <span class="max-w-[11rem] shrink-0 truncate rounded-full bg-white/5 px-2.5 py-1 text-[11px] text-neutral-400">
-          {{ mock ? 'mock' : model }}
-        </span>
-      </div>
-    </header>
+    <h1 class="sr-only">
+      {{ title }}
+    </h1>
 
     <div class="relative flex min-h-[calc(var(--app-height)*0.25)] flex-1 flex-col">
       <ChatTranscript
@@ -553,7 +533,8 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- The transcript is stale while the socket is down: fade it and float the status
-           bar over its lower edge, just above the composer. -->
+           bar over its lower edge, just above the composer. On phones it stops short of the
+           info button's column, so Reconnect is never under it. -->
       <!-- Live regions must exist before their text changes, or nothing is announced. -->
       <p class="sr-only" role="status">
         {{ loadingShown ? 'Loading conversation…' : stale ? staleMessage : '' }}
@@ -561,7 +542,7 @@ onBeforeUnmount(() => {
 
       <div
         v-if="stale && !loadingShown"
-        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
+        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2 max-sm:pr-[3.5rem]"
       >
         <!-- Shrinks to the message, so a short one stays a one-line pill; a long error wraps
              up to the cap with the dot and button centred against it. -->
@@ -591,6 +572,16 @@ onBeforeUnmount(() => {
         Loading conversation…
       </div>
     </div>
+
+    <!-- A near-zero-height flex item above the band: the button hangs into the transcript's bottom
+         padding, so it never covers a card or the composer and rides up with either. -->
+    <ChatInfoButton
+      class="z-20 -mt-10 mr-3 mb-1 self-end sm:mr-6"
+      :title="title"
+      :model="model"
+      :mock="mock"
+      @toggle-mock="toggleMock"
+    />
 
     <!-- One height budget below the transcript, which keeps at least a quarter of the screen:
          this band and the composer's lists shrink and scroll; the input row never does. -->

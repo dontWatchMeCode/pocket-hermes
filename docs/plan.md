@@ -64,7 +64,7 @@ browser.
    deployed 0.22.5, so the plain resume stays until a gateway upgrade.
 3. **Model picker.** `model`/`provider` are per-request fields on the API server; over the
    gateway the equivalent is `/model` through `session.mutate` or `config.set model`. Not built:
-   the header only displays the model reported by `session.info`.
+   the floating info button only displays the model reported by `session.info`.
 
 ## Status (gateway migration)
 
@@ -87,9 +87,10 @@ newer recovery races are harness-tested only):
 - `?mock=1` on any chat opens the mock transcript (`app/utils/mock-chat.ts`): fixtures for
   markdown, code, reasoning, completed/failed/interrupted tools, approval and clarify cards, plus
   a "Simulate working" toggle that drives the composer and the sidebar indicator without a gateway
-  turn. The flask button beside the model name toggles it; opening it suspends the shared socket
+  turn. The chat page's floating info button (bottom right, above the composer) opens upwards
+  with the chat's name, its model and the mock toggle; opening mock suspends the shared socket
   (no dialing, heartbeat or reconnect), skips the sessions fetch and the activity poll, and
-  closing it — by the button, the back button or a fresh URL — re-arms all three.
+  closing it — by that toggle, the back button or a fresh URL — re-arms all three.
 - Attachments: the paperclip, a paste or a drop queues up to four files (16 MiB each) as chips
   with an image thumbnail, size and a remove button. Bytes stay in the browser until send; Nitro
   then stages the file under the dashboard's managed root (`/api/files/upload-stream`, cookie
