@@ -40,6 +40,6 @@ export function pendingConfirmed(record: PendingPrompt, messages: ChatMessage[],
     && exact(messageText(message)))
 }
 
-function messageText(message: ChatMessage) {
+export function messageText(message: ChatMessage) {
   return message.parts.map(part => part.type === 'text' ? part.text : '').join('\n')
 }

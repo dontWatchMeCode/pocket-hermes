@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { calls, deferred, drain, harness, install, mountChat, sockets, storage, type FakeSocket } from './gateway-harness.ts'
+import { isStoredId } from '../shared/chat.ts'
+import { messageText } from '../shared/pending-prompt.ts'
 import type { HistoryPage } from '../shared/chat.ts'
 
 install()
@@ -630,17 +632,36 @@ test('a history-only failure keeps controls usable and the recovery status check
   await drain()
   assert.equal(chat.attached.value, true)
   assert.equal(chat.reconnecting.value, false)
-  assert.ok(chat.historyError.value)
+  assert.ok(chat.historyError.value, 'the failed history read is reported')
+  // The runtime still reports busy, so only the broken history read forces the next retry.
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.interrupt': { status: 'interrupted' },
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
   sockets[0]!.receive(approval('after-failure', 'runtime'))
   chat.approve(chat.controls.value[0]!, 'once')
   assert.ok(sockets[0]!.sent.some(frame => frame.id === 'after-failure' && frame.result))
   await chat.stop()
   assert.equal(calls('session.interrupt').length, 1)
+  // Still busy: the broken history read is retried on its own, without another resume.
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.interrupt': { status: 'interrupted' },
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
+  harness.history = async () => page([userRow('1', 'Go'), assistantRow('2', 'Partial')])
+  const resumes = calls('session.resume').length
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(calls('session.resume').length, resumes)
+  assert.equal(chat.historyError.value, undefined)
+  assert.equal(chat.recovering.value, true)
+  // The turn has ended: the next probe sees an idle runtime and resumes for the final reply.
   gateway()
   harness.history = async () => page([userRow('1', 'Go'), assistantRow('2', 'Finished')])
   t.mock.timers.tick(5_000)
   await drain()
   assert.equal(chat.recovering.value, false)
+  assert.equal(chat.messages.value[1]?.parts[0]?.type === 'text' && chat.messages.value[1].parts[0].text, 'Finished')
   assert.equal(chat.historyError.value, undefined)
   assert.equal(sockets.length, 1)
 })
@@ -1197,4 +1218,96 @@ test('a steer timeout leaves an unconfirmed notice instead of inviting a retry',
   assert.deepEqual(chat.steerNotices.value.map(notice => notice.text), ['try this', 'another steer'])
   chat.dismissSteerNotice(chat.steerNotices.value[1]!.id)
   assert.deepEqual(chat.steerNotices.value.map(notice => notice.text), ['try this'])
+})
+
+test('a repair while a reply runs keeps live rows but not a prompt the page already holds', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  gateway()
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Live', offset: 0, segment: 0 } })
+  // Reconnect into a running turn whose saved history cannot be read.
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
+  harness.history = async () => {
+    throw new Error('offline')
+  }
+  await chat.retry()
+  await drain()
+  assert.ok(chat.historyError.value)
+  assert.equal(chat.recovering.value, true)
+  // The page now holds the stored prompt only: its optimistic copy must not stay beside it.
+  harness.history = async () => page([userRow('1', 'Go')])
+  t.mock.timers.tick(5_000)
+  await drain()
+  // The stored prompt replaced its optimistic copy; the live reply bubble is kept.
+  assert.deepEqual(chat.messages.value.map(message => message.role), ['user', 'assistant'])
+  assert.equal(chat.messages.value[0]?.id, '1')
+  assert.equal(chat.messages.value[1]?.parts[0]?.type === 'text' && chat.messages.value[1].parts[0].text, 'Live')
+})
+
+test('a repair keeps a partially streamed bubble until the page holds the finished reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  gateway()
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Live', offset: 0, segment: 0 } })
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
+  harness.history = async () => {
+    throw new Error('offline')
+  }
+  await chat.retry()
+  await drain()
+  assert.ok(chat.historyError.value)
+  const text = (index: number) => chat.messages.value[index]?.parts[0]?.type === 'text' && chat.messages.value[index]!.parts[0].text
+  // Mid-turn the page may already hold a partial copy. It is the same frozen text as the
+  // live bubble, so the reader sees it once.
+  harness.history = async () => page([userRow('1', 'Go'), assistantRow('2', 'Live')])
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.deepEqual(chat.messages.value.map(message => message.role), ['user', 'assistant'])
+  assert.equal(text(1), 'Live')
+  // The turn has ended: the next probe sees an idle runtime and resumes for the final reply.
+  gateway(() => runtime, { 'session.active_list': { sessions: [] } })
+  harness.history = async () => page([userRow('1', 'Go'), assistantRow('2', 'Live and finished')])
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.deepEqual(chat.messages.value.map(message => message.role), ['user', 'assistant'])
+  assert.equal(text(1), 'Live and finished')
+})
+
+test('a repair never matches the live bubble against an earlier reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  harness.history = async () => page([userRow('1', 'Sure?'), assistantRow('2', 'Sure, I will check that now.')])
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'again' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Sure', offset: 0, segment: 0 } })
+  // The first history read of the resume fails, so the chat recovers with its live rows kept.
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
+  harness.history = async () => {
+    throw new Error('offline')
+  }
+  await chat.retry()
+  await drain()
+  assert.ok(chat.historyError.value, 'the resume keeps the chat attached with its live rows')
+  // The page still lacks the new prompt; its earlier reply starts with the live text.
+  harness.history = async () => page([userRow('1', 'Sure?'), assistantRow('2', 'Sure, I will check that now.')])
+  t.mock.timers.tick(5_000)
+  await drain()
+  const live = chat.messages.value.filter(message => !isStoredId(message.id))
+  assert.deepEqual(live.map(message => [message.role, messageText(message)]), [['user', 'again'], ['assistant', 'Sure']])
 })

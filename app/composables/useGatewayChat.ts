@@ -7,7 +7,7 @@ import { applyGatewayEvent, closeOpenParts, isTurnActivity, steerTurn, transcrip
 import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { isSessionWorking } from '~~/shared/session-badges'
-import { latestStoredId, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
+import { latestStoredId, messageText, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
 import { cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory, fetchHistoryPage } from './useHistoryCache'
@@ -162,6 +162,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     if (!started || disposed) return
     if (!attached.value) return attach()
     if (recovering.value) {
+      // Probing, not reattaching: a reply still running needs no resume, and its saved
+      // rows stay apart from the live turn either way.
       if (probe && runtimeId) {
         const generation = attachGeneration
         let working = false
@@ -172,35 +174,68 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
           // A failed probe cannot establish whether a reply is still active.
         }
         if (generation !== attachGeneration || !started || disposed || !recovering.value) return
-        if (working) {
-          scheduleRecovery()
-          return
-        }
+        // Still running: only a broken history read needs attention, and that is repaired
+        // here without another resume.
+        if (working) return historyError.value ? repairHistory() : scheduleRecovery()
       }
       return attach()
     }
     // History repair must not retire an optimistic prompt, attachment staging or live
     // local stream. The next check can run after that work settles.
-    if (sending.value || ['submitted', 'streaming'].includes(status.value) || loadingOlder.value) {
+    if (sending.value || loadingOlder.value || ['submitted', 'streaming'].includes(status.value)) {
       scheduleRecovery()
       return
     }
+    return repairHistory()
+  }
+
+  async function repairHistory() {
     if (attaching || hydrating.value || repairingHistory) return
     const generation = attachGeneration
     const turn = turnGeneration
     const runtime = runtimeId
     const base = page.value
+    // A recovering chat is "streaming" by definition; its saved rows may still be repaired.
     const current = () => started && !disposed && attached.value && runtime === runtimeId
       && generation === attachGeneration && turn === turnGeneration && base === page.value
-      && !attaching && !hydrating.value && !recovering.value && !sending.value
-      && !loadingOlder.value && !['submitted', 'streaming'].includes(status.value)
+      && !attaching && !hydrating.value && !sending.value && !loadingOlder.value
+      && (recovering.value || !['submitted', 'streaming'].includes(status.value))
     repairingHistory = true
     try {
       // Speculative reads must not update the shared cache before the validity guard.
       const result = await fetchHistoryPage(id)
       if (!current()) return
       const merged = mergeNewestPage(messages.value, result, page.value ? nextOffset.value : undefined)
-      messages.value = merged.messages
+      // While a reply runs its live rows stay, below the saved ones. Only the page's last turn
+      // can be this turn, since earlier replies often share a prefix with the live one: the
+      // optimistic prompt (and a steer) goes once the page's last user row says the same, and a
+      // live bubble goes once the page's last reply holds all of its text (the finished reply).
+      // A page whose last user row is not the live prompt describes an earlier turn: nothing
+      // in it can stand for the live rows.
+      const lastUser = merged.messages.findLastIndex(row => row.role === 'user')
+      const prompt = merged.messages[lastUser]
+      const livePrompt = state.value.messages.find(message => !isStoredId(message.id) && message.role === 'user')
+      const sameTurn = !!livePrompt && !!prompt && messageText(prompt) === messageText(livePrompt)
+      const turnReply = sameTurn ? merged.messages.slice(lastUser + 1).at(-1) : undefined
+      const live = recovering.value
+        ? state.value.messages.filter((message) => {
+            if (isStoredId(message.id)) return false
+            const liveText = messageText(message)
+            const saved = message.role === 'user' ? (sameTurn ? prompt : undefined) : turnReply
+            // An empty live bubble has nothing to compare yet; keep it until it has text.
+            if (!saved || saved.role !== message.role || !liveText) return true
+            const savedText = messageText(saved)
+            // True keeps the live row; the page's copy replaces it only when it says the
+            // same (a prompt or steer) or holds all of the streamed text (the finished reply).
+            if (message.role === 'user') return savedText !== liveText
+            return savedText.length <= liveText.length || !savedText.startsWith(liveText)
+          })
+        : []
+      // A kept live bubble makes the page's partial copy of it redundant (and it is frozen:
+      // recovery shows no further deltas until the next attach).
+      const liveReply = live.find(message => message.role === 'assistant')
+      const saved = merged.messages.filter(row => !(sameTurn && liveReply && row === turnReply && messageText(row) === messageText(liveReply)))
+      messages.value = [...saved, ...live]
       nextOffset.value = merged.nextOffset
       page.value = result
       confirmReplies(merged.messages)

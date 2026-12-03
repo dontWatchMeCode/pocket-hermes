@@ -12,9 +12,9 @@ test('only running delegates count; duplicate child IDs count once', () => {
   assert.equal(delegateRunningLabel(2), '2 delegates running')
 })
 
-test('a sidebar completion requires a transition to idle, not a missing entry', () => {
+test('only a producing reply marks a chat unread when it ends', () => {
   assert.deepEqual(finishedSessions(
-    { a: 'working', b: 'idle', c: 'waiting', missing: 'streaming' },
-    { a: 'idle', b: 'idle', c: 'streaming', new: 'idle' }
-  ), ['a'])
+    { a: 'working', b: 'streaming', c: 'starting', d: 'waiting', e: 'resuming', missing: 'working' },
+    { a: 'idle', b: 'idle', c: 'idle', d: 'idle', e: 'idle', fresh: 'idle' }
+  ), ['a', 'b'])
 })

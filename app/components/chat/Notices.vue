@@ -20,7 +20,10 @@ watch(() => props.items.length, (count) => {
 </script>
 
 <template>
-  <span class="sr-only" role="status">{{ items.length ? label : '' }}</span>
+  <!-- Screen readers get each notice, not only the count on the button. -->
+  <p class="sr-only" role="status" aria-atomic="false">
+    <span v-for="item in items" :key="item.id" class="block">{{ item.title }}. {{ item.detail }}</span>
+  </p>
   <UPopover
     v-if="items.length"
     v-model:open="open"

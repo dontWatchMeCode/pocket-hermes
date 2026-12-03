@@ -155,10 +155,14 @@ newer recovery races are harness-tested only):
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
   small prop filter that drops `as`, `style`, `srcset` and `poster`.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
-  Running delegates appear as a count above the composer and beside the sidebar title for
-  recently opened chats whose runtime Hermes still exposes to this connection. The sidebar
-  shows an unread dot when it observes a reply finish out of view. Opening the chat (or
-  returning to its visible tab) clears the dot; unread state lasts for the current page load.
+  Running delegates appear as a count above the composer and beside the sidebar title, polled
+  with `subagent.list` for the open chat and for chats that are not idle, on the runtimes Hermes
+  still exposes to this connection. A failed read keeps the previous count once, two failures in
+  a row clear it, an "unknown method" answer stops asking and clears it, and a disconnect clears
+  it too. The sidebar shows an unread dot when a reply that was working or streaming finishes
+  out of view; the first poll after a reconnect only re-primes the baseline and marks nothing.
+  Opening the chat (or returning to its visible tab) clears the dot; unread state lasts for the
+  current page load.
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
   pin, and it moves to a "Pinned" section above the date groups in every browser.
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
@@ -185,8 +189,9 @@ newer recovery races are harness-tested only):
 - An orange info button next to Send or Stop opens chat notices without dimming the transcript
   or taking space above the composer. It holds connection details and Reconnect, history
   errors and Retry, attachment failures, unconfirmed submissions or replies, and steer notices.
-  `?mock=1` has a "Simulate disconnect" toggle for the same connection notice. Approval and
-  clarification prompts stay inline.
+  A screen-reader live region (`role="status"`, `aria-atomic="false"`) lists each notice's title
+  and detail. `?mock=1` has a "Simulate disconnect" toggle for the same connection notice.
+  Approval and clarification prompts stay inline.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions). A batch
   shows one question at a time and ignores a second answer while one is in flight; questions
@@ -245,16 +250,22 @@ newer recovery races are harness-tested only):
   with the current tool activity and a queued notice. It never adds a queued user
   row or snapshot output; `queued` is status only. A recovering or detached chat still takes the
   full attach path (resume + REST), with no snapshot text merge. While recovering, a 5 s check
-  probes `session.active_list`; a confirmed busy runtime leaves history alone. A terminal event,
-  an idle or missing runtime, a failed probe, or a manual check triggers resume + REST.
-- An idle history error uses a separate repair. `checkRecovery` on an attached, idle chat calls
-  `fetchHistoryPage` directly: it does not reattach, set hydration, bump the attach/runtime
+  probes `session.active_list`; a confirmed busy runtime leaves history alone unless the saved
+  read failed, in which case the probe repairs that history in place with no resume. A terminal
+  event, an idle or missing runtime, a failed probe, or a manual check triggers resume + REST.
+- A history error is repaired without a reattach, idle or not. `repairHistory` on an attached chat
+  calls `fetchHistoryPage` directly: it does not reattach, set hydration, bump the attach/runtime
   generations, write the shared history cache or buffer events. It is single-flight and defers
-  while a local send/staging, submitted/streaming turn or older-page load is active. It captures
-  the attach and turn generations, runtime id and base page; only a still-valid response may
-  merge the CURRENT rows/cursor and run reply/prompt proof, and a stale success or failure is
-  dropped. A send bumps the turn token before asynchronous staging. The reader can also request
+  while a local send/staging, an older-page load, or a submitted/streaming turn on a chat that is
+  not recovering is active. It captures the attach and turn generations, runtime id and base
+  page; only a still-valid response may merge the CURRENT rows/cursor and run reply/prompt proof,
+  and a stale success or failure is dropped. A send bumps the turn token before asynchronous staging. The reader can also request
   a check. No timeout or REST response certifies that the server is idle.
+  While a reply runs, its live rows are kept below the saved rows: the optimistic prompt and any
+  steer row go once the page's last user row says the same text, and a live bubble goes once the
+  page's last row of that turn is a reply holding all of its text. A stored partial copy identical
+  to a kept live bubble is shown once. If the page's last user row is not the live prompt, the page
+  describes an earlier turn and every live row stays.
 - A terminal that arrives while a history read is loading discards that page and makes at most
   three resume + REST attempts on the same connection, then saved history and recovery are
   published anyway. A REST failure does not revoke a successful runtime resume:
