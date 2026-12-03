@@ -126,6 +126,7 @@ function stateLabel(state: string) {
         icon="i-lucide-search"
         placeholder="Search chats"
         class="w-full"
+        :ui="{ base: 'h-10' }"
         aria-label="Search chats"
         @keydown.esc="closeSearch(true)"
         @blur="onSearchBlur"
