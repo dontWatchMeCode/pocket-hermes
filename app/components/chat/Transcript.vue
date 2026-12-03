@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
     <!-- Desktop has no header: the top padding clears the floating info button for the first row. -->
     <div ref="content" class="chat-lane py-3 text-[15px] leading-normal md:pt-(--chat-info-clear)" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
-        v-for="row in rows"
+        v-for="(row, index) in rows"
         :key="row.id"
         v-slot="{ settled }"
         :observer="near"
@@ -306,7 +306,12 @@ onBeforeUnmount(() => {
           :open="row.open"
           @toggle="toggleGroup(row)"
         />
-        <div v-else-if="row.type === 'activity'" class="ml-2.5 border-l border-(--ui-border) pl-4 text-(--chat-muted)">
+        <!-- The open chain ends with room before the reply it led to; the gap sits outside the rule. -->
+        <div
+          v-else-if="row.type === 'activity'"
+          class="ml-2.5 border-l border-(--ui-border) pl-4 text-(--chat-muted)"
+          :class="rows[index + 1]?.type !== 'activity' && 'mb-4'"
+        >
           <ChatToolActivity
             v-if="row.part.type === 'data-tool'"
             :tool="row.part.data"

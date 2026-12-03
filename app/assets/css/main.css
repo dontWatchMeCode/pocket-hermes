@@ -258,8 +258,10 @@ html.dark .shiki span {
   outline-offset: 2px;
 }
 
+/* Padding, not margin: a bottom margin would collapse out of the row and break the rule. */
 @utility activity-row-body {
-  margin: 0.125rem 0 0.75rem 0.25rem;
+  margin-left: 0.25rem;
+  padding: 0.125rem 0 0.75rem;
 }
 
 /* Entrances stay short: they hide a settle, they are not decoration. Opacity only for
