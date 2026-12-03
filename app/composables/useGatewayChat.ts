@@ -816,7 +816,11 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
   function approve(control: ServerRequest, choice: string) {
     if (!answerable(control)) return
-    control.respond({ choice })
+    // Nothing reached a socket: the agent still waits, so the card stays for another try.
+    if (control.respond({ choice }) === false) {
+      error.value = new Error('Approval not sent: the connection dropped. Try again once reconnected.')
+      return
+    }
     controls.value = controls.value.filter(request => request !== control)
   }
 

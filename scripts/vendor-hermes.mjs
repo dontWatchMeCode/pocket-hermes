@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 
-const revision = '40618183853d47d96d65331bf86241b518837017'
+const revision = '30d8f534f1f02eed9fb116fcb11ae7b9cc9165d8'
 const checkout = process.argv[2]
 if (!checkout) throw new Error('Usage: node scripts/vendor-hermes.mjs /path/to/hermes-agent')
 const destination = new URL('../third_party/hermes/', import.meta.url)

@@ -227,6 +227,20 @@ test('a card cannot answer once its chat is detached', async (t) => {
   assert.equal(sockets[0]!.sent.some(frame => frame.id === 'mine'), false)
 })
 
+test('an approval the closing socket could not send keeps its card', async (t) => {
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.receive(approval('mine', 'runtime'))
+  await drain()
+  // Closing, but the close event has not arrived: the chat still looks attached.
+  sockets[0]!.readyState = 2
+  chat.approve(chat.controls.value[0]!, 'once')
+  assert.equal(chat.controls.value.length, 1)
+  assert.match(chat.error.value?.message ?? '', /Approval not sent/)
+  assert.equal(sockets[0]!.sent.some(frame => frame.id === 'mine'), false)
+})
+
 test('approval.cancelled removes only this chat\'s cards', async (t) => {
   const { chat, dispose } = await mountChat()
   t.after(dispose)

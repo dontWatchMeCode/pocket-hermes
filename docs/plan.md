@@ -374,9 +374,11 @@ scope 3 (UI) are not started and not certified.
   assistant call by unresolved `tool_call_id` within the current visible turn; an unpaired
   result gets its own row. The queued-prompt ambiguity is documented under History pagination.
 - **Vendored transport**: `third_party/hermes/*` is the unmodified MIT TypeScript from
-  NousResearch/hermes-agent at revision `40618183853d47d96d65331bf86241b518837017`
+  NousResearch/hermes-agent at revision `30d8f534f1f02eed9fb116fcb11ae7b9cc9165d8`
   (`scripts/vendor-hermes.mjs` re-copies it). The full generated contract is kept so those files
-  need no edits. It is excluded from ESLint and copied verbatim on upgrade.
+  need no edits. It is excluded from ESLint and copied verbatim on upgrade. The contract is newer
+  than the deployed 0.22.5 gateway, so a field it declares may never arrive. An approval that no
+  socket took (`respond()` returns `false`) keeps its card and says so.
 
 ### Image previews
 
