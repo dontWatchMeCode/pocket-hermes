@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatNotice } from '~/components/chat/Notices.vue'
 import { randomId } from '~~/shared/ids'
+import { NEW_DRAFT_ID } from '~~/shared/draft'
 import { parseSlashCommand } from '~~/shared/composer-triggers'
 import { handoffDraft } from '~~/shared/start-handoff'
 import { useComposerCommands } from '~/composables/useComposerCommands'
@@ -8,6 +9,8 @@ import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnectio
 import { useReadOnly } from '~/composables/useReadOnly'
 
 const input = ref('')
+// The start page has no session yet, so its draft lives under one fixed key.
+const draft = useDraft(NEW_DRAFT_ID, input)
 const composer = ref<{ setCaret: (position: number) => void } | null>(null)
 const pending = useStartDraft()
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, take: takeAttachments, adopt: adoptAttachments, clear: clearAttachments } = useChatAttachments()
@@ -75,6 +78,8 @@ async function submit() {
       if (disposed) clearAttachments()
     })
     if (!entered) throw new Error('Could not open the new conversation')
+    // The chat page owns the text now; a restored copy here would be sent twice.
+    draft.forget()
   } catch {
     error.value = 'Could not open a new chat. Your draft is unchanged; try again.'
   } finally { creating.value = false }

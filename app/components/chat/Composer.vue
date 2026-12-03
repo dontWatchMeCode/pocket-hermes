@@ -3,6 +3,7 @@ import type { ComposerAttachment } from '~/composables/useChatAttachments'
 import type { SuggestionRow } from '~/composables/useComposerCommands'
 import { formatBytes, MAX_ATTACHMENTS } from '~~/shared/attachments'
 import { isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
+import { pastedTextName, shouldAttachPaste } from '~~/shared/large-paste'
 
 const modelValue = defineModel<string>({ default: '' })
 const props = defineProps<{
@@ -38,6 +39,9 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const brokenPreviews = reactive(new Set<string>())
 const dragging = ref(false)
 let dragDepth = 0
+/** Resolved after mount: a phone keyboard has no Shift, so Enter there is a newline. */
+const touch = ref(false)
+let pastes = 0
 const busy = computed(() => ['submitted', 'streaming'].includes(props.status))
 const chips = computed(() => props.attachments ?? [])
 watch(() => chips.value.map(item => item.id), (ids) => {
@@ -108,6 +112,10 @@ function onKeydown(event: KeyboardEvent) {
     }
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    // On touch the on-screen keyboard offers no Shift: Enter must insert a newline and the
+    // Send button sends, or a phone user can never write a second line.
+    // A tablet's hardware keyboard can still send with Ctrl/Cmd+Enter.
+    if (touch.value && !event.ctrlKey && !event.metaKey) return
     event.preventDefault()
     send()
   }
@@ -141,11 +149,19 @@ function onPicked(event: Event) {
 
 function onPaste(event: ClipboardEvent) {
   if (!canAddFiles.value) return
-  const files = Array.from(event.clipboardData?.files ?? [])
-  if (!files.length) return
-  // A clipboard that also carries words keeps the words: only a file-only clip is consumed.
-  if (!event.clipboardData?.getData('text/plain')) event.preventDefault()
-  emit('addFiles', files)
+  const data = event.clipboardData
+  const files = Array.from(data?.files ?? [])
+  if (files.length) {
+    // A clipboard that also carries words keeps the words: only a file-only clip is consumed.
+    if (!data?.getData('text/plain')) event.preventDefault()
+    emit('addFiles', files)
+    return
+  }
+  const text = data?.getData('text/plain') ?? ''
+  // A wall of pasted text would bury the composer (and the prompt): it becomes a file.
+  if (!shouldAttachPaste(text, { existing: chips.value.length, attachable: canAddFiles.value })) return
+  event.preventDefault()
+  emit('addFiles', [new File([text], pastedTextName(++pastes), { type: 'text/plain' })])
 }
 
 function onDragOver(event: DragEvent) {
@@ -182,6 +198,7 @@ function keepFileDrop(event: DragEvent) {
 }
 
 onMounted(() => {
+  touch.value = matchMedia('(pointer: coarse)').matches
   // On touch, focus opens the keyboard over the conversation that was just opened.
   if (matchMedia('(pointer: fine)').matches) textarea.value?.focus()
   resize()
@@ -308,6 +325,7 @@ onBeforeUnmount(() => {
           aria-autocomplete="list"
           :aria-expanded="suggestionsOpen"
           :aria-controls="suggestionsOpen ? 'composer-suggestions' : undefined"
+          :enterkeyhint="touch ? 'enter' : 'send'"
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"

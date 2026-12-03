@@ -25,6 +25,8 @@ const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
 const pending = useStartDraft()
 const input = ref('')
+// A reload, a tab eviction, or a switch to another chat must not cost the typed text.
+useDraft(id, input)
 const composer = ref<{ setCaret: (position: number) => void, focus: () => void } | null>(null)
 const caret = ref(0)
 const commandOutput = ref<{ name: string, text: string } | null>(null)
