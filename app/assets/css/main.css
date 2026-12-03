@@ -68,6 +68,11 @@ html.dark .shiki span {
     -webkit-font-smoothing: antialiased;
   }
 
+  /* Tailwind v4 leaves buttons on the default cursor. */
+  :is(button, [role="button"], [role="option"], summary, select, label[for]):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   /* Native scrollbars break the flat chat look; the list still scrolls. */
   .no-scrollbar {
     scrollbar-width: none;
