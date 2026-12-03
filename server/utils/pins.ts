@@ -1,3 +1,4 @@
+import { reorderPins } from '../../shared/pins.ts'
 import { jsonFile } from './json-file.ts'
 import { MAX_PINS, SESSION_ID } from './session-id.ts'
 
@@ -29,5 +30,11 @@ export async function setPin(id: string, pinned: boolean): Promise<string[]> {
     const without = ids.filter(entry => entry !== id)
     return { ids: clean(pinned ? [id, ...without] : without) }
   })
+  return saved.ids
+}
+
+/** Reorder against the stored list: pins the browser did not know about keep their place. */
+export async function orderPins(order: string[]): Promise<string[]> {
+  const saved = await store.update(({ ids }) => ({ ids: reorderPins(ids, order.filter(valid)) }))
   return saved.ids
 }

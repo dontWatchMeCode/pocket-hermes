@@ -136,8 +136,12 @@ newer recovery races are harness-tested only):
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
   pin, and it moves to a "Pinned" section above the date groups in every browser.
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
-  temp file per save and a 2 KB body cap, so a stale browser cannot drop another client's pins;
+  temp file per save and a 48 KB body cap, so a stale browser cannot drop another client's pins;
   a corrupt file is renamed to `.corrupt` rather than overwritten.
+  Pinned rows reorder by drag (SortableJS via `useSortable`; hold 200 ms on touch so a swipe still
+  scrolls) or Alt+↑/↓ on a focused row. `POST /api/pins {order}` merges into the stored list:
+  pins the order does not name keep their place after it, ids no longer pinned are ignored.
+  Sorting is off while searching, in read-only and in mock mode.
 - Chat icons: click a row's icon to pick one of 24 icons and 10 colors; each pick saves at once.
   Stored like pins (`NUXT_CHAT_STYLES_FILE`, default `.data/chat-styles.json`, same JSON-file
   store) via `POST /api/chat-styles {id, style}`; `style: null` or the default drops the entry.

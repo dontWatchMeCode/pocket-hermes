@@ -67,6 +67,8 @@ export default defineNuxtConfig({
     optimizeDeps: {
       include: [
         'ai',
+        '@vueuse/integrations/useSortable',
+        'sortablejs',
         '@shikijs/langs/c',
         '@shikijs/langs/cpp',
         '@shikijs/langs/css',

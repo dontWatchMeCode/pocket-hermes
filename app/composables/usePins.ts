@@ -42,16 +42,16 @@ export function usePins() {
     void load()
   })
 
-  function toggle(id: string) {
-    const change: PinChange = { id, pin: !ids.value.includes(id) }
+  function send(change: PinChange, failure: string) {
     pending.push(change)
     rebuild()
     writes = writes.then(async () => {
       try {
-        const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'POST', body: { id, pinned: change.pin } })
+        const body = 'order' in change ? { order: change.order } : { id: change.id, pinned: change.pin }
+        const saved = await $fetch<{ ids: string[] }>('/api/pins', { method: 'POST', body })
         confirmed = saved.ids
       } catch {
-        toast.add({ title: change.pin ? 'Could not pin chat' : 'Could not unpin chat', color: 'error', icon: 'i-lucide-pin-off' })
+        toast.add({ title: failure, color: 'error', icon: 'i-lucide-pin-off' })
       } finally {
         pending.splice(pending.indexOf(change), 1)
         rebuild()
@@ -60,5 +60,15 @@ export function usePins() {
     return writes
   }
 
-  return { pinned: ids, loaded: loaded(), toggle }
+  function toggle(id: string) {
+    const pin = !ids.value.includes(id)
+    return send({ id, pin }, pin ? 'Could not pin chat' : 'Could not unpin chat')
+  }
+
+  /** The pinned ids in their new order, as shown. */
+  function reorder(order: string[]) {
+    return send({ order }, 'Could not reorder pins')
+  }
+
+  return { pinned: ids, loaded: loaded(), toggle, reorder }
 }

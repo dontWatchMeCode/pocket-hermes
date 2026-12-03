@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import type { SortableEvent } from 'sortablejs'
+import { useSortable } from '@vueuse/integrations/useSortable'
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
+import { movePin } from '~~/shared/pins'
 import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
 import { useReadOnly } from '~/composables/useReadOnly'
@@ -10,7 +13,7 @@ const emit = defineEmits<{ newChat: [], select: [id: string] }>()
 const query = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
-const { pinned, toggle: togglePin } = usePins()
+const { pinned, toggle: togglePin, reorder: reorderPins } = usePins()
 const { styleOf } = useChatStyles()
 const styling = ref<{ id: string, title: string } | null>(null)
 const readonly = useReadOnly()
@@ -71,6 +74,51 @@ function pinLabel(pinned: boolean) {
   if (mock.value) return 'Pins are disabled in mock mode'
   if (readonly.value) return 'Pins are disabled in read-only mode'
   return pinned ? 'Unpin chat' : 'Pin chat'
+}
+
+// Pinned rows reorder by drag (hold first on touch, so a swipe still scrolls) or Alt+↑/↓.
+// A filtered list would reorder only what is visible, so search turns sorting off.
+const pinnedList = ref<HTMLElement | null>(null)
+function setPinnedList(el: Element | ComponentPublicInstance | null) {
+  pinnedList.value = el instanceof HTMLElement ? el : null
+}
+const sortingOff = computed(() => pinsDisabled.value || !!needle.value)
+
+function movePinned(from: number, to: number) {
+  const ids = pinnedItems.value.map(item => item.id)
+  const [id] = ids.splice(from, 1)
+  if (!id || from === to) return
+  ids.splice(to, 0, id)
+  void reorderPins(ids)
+}
+
+const sortable = useSortable(pinnedList, [], {
+  watchElement: true,
+  animation: 150,
+  delay: 200,
+  delayOnTouchOnly: true,
+  ghostClass: 'opacity-40',
+  // Sortable moved the node itself; put it back so Vue stays the only one ordering rows.
+  onUpdate: (event: SortableEvent) => {
+    const { item, from, oldIndex, newIndex } = event
+    item.remove()
+    from.insertBefore(item, from.children[oldIndex!] ?? null)
+    movePinned(oldIndex!, newIndex!)
+  }
+})
+
+// The instance is rebuilt whenever the pinned section reappears, so set this after each.
+watch([sortingOff, pinnedList], ([off]) => sortable.option('disabled', off), { flush: 'post', immediate: true })
+
+function onPinnedKey(event: KeyboardEvent, id: string) {
+  if (sortingOff.value || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+  event.preventDefault()
+  const ids = pinnedItems.value.map(item => item.id)
+  const next = movePin(ids, id, event.key === 'ArrowUp' ? -1 : 1)
+  if (next.join() === ids.join()) return
+  void reorderPins(next)
+  // Moving a focused node can drop its focus; keep the keyboard on the row.
+  void nextTick(() => pinnedList.value?.querySelector<HTMLElement>(`[data-pin-id="${CSS.escape(id)}"] > button`)?.focus())
 }
 
 const nothingMatches = computed(() =>
@@ -157,45 +205,57 @@ function stateLabel(state: string) {
       <p class="px-3 pb-1 text-xs font-medium text-(--chat-muted)">
         {{ section.label }}
       </p>
-      <div v-for="session in section.items" :key="session.id" class="group relative">
-        <button
-          type="button"
-          class="flex min-h-12 w-full items-center rounded-2xl py-2 pl-13.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
-          :class="session.id === activeId ? 'bg-white/8' : 'hover:bg-white/5'"
-          :aria-current="session.id === activeId ? 'page' : undefined"
-          @pointerdown="prefetch(session.id)"
-          @focus="prefetch(session.id)"
-          @click="emit('select', session.id)"
+      <div
+        :ref="section.pinned ? setPinnedList : undefined"
+        class="flex flex-col gap-0.5"
+      >
+        <div
+          v-for="session in section.items"
+          :key="session.id"
+          class="group relative"
+          :data-pin-id="section.pinned ? session.id : undefined"
         >
-          <span class="truncate">{{ session.title }}</span>
-        </button>
-        <!-- Beside the row button, not inside it: a button cannot hold another. -->
-        <button
-          type="button"
-          class="absolute top-1/2 left-2.5 grid size-8 -translate-y-1/2 place-items-center rounded-full transition-[filter] hover:brightness-150"
-          :class="[styleOf(session.id).classes.circle, styleOf(session.id).classes.icon]"
-          :aria-label="iconLabel(session)"
-          :title="stateLabel(stateOf(session.id)) || 'Change icon'"
-          :disabled="pinsDisabled"
-          @click="styling = { id: session.id, title: session.title }"
-        >
-          <LoadingIndicator v-if="stateOf(session.id) === 'busy'" class="size-3.5 text-white" />
-          <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
-          <UIcon v-else :name="styleOf(session.id).icon" class="size-3.5" />
-        </button>
-        <button
-          type="button"
-          class="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity tap-target hover:bg-white/10 hover:text-white focus-visible:opacity-100"
-          :class="section.pinned
-            ? 'text-(--ui-primary)'
-            : 'text-(--chat-muted) pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100'"
-          :aria-label="pinLabel(section.pinned)"
-          :title="pinLabel(section.pinned)"
-          :disabled="pinsDisabled"
-          @click.stop="togglePin(session.id)"
-        >
-          <UIcon name="i-lucide-pin" class="size-3.5" />
-        </button>
+          <button
+            type="button"
+            :aria-keyshortcuts="section.pinned && !sortingOff ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
+            class="flex min-h-12 w-full items-center rounded-2xl py-2 pl-13.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
+            :class="session.id === activeId ? 'bg-white/8' : 'hover:bg-white/5'"
+            :aria-current="session.id === activeId ? 'page' : undefined"
+            @keydown="section.pinned && onPinnedKey($event, session.id)"
+            @pointerdown="prefetch(session.id)"
+            @focus="prefetch(session.id)"
+            @click="emit('select', session.id)"
+          >
+            <span class="truncate">{{ session.title }}</span>
+          </button>
+          <!-- Beside the row button, not inside it: a button cannot hold another. -->
+          <button
+            type="button"
+            class="absolute top-1/2 left-2.5 grid size-8 -translate-y-1/2 place-items-center rounded-full transition-[filter] hover:brightness-150"
+            :class="[styleOf(session.id).classes.circle, styleOf(session.id).classes.icon]"
+            :aria-label="iconLabel(session)"
+            :title="stateLabel(stateOf(session.id)) || 'Change icon'"
+            :disabled="pinsDisabled"
+            @click="styling = { id: session.id, title: session.title }"
+          >
+            <LoadingIndicator v-if="stateOf(session.id) === 'busy'" class="size-3.5 text-white" />
+            <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
+            <UIcon v-else :name="styleOf(session.id).icon" class="size-3.5" />
+          </button>
+          <button
+            type="button"
+            class="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md transition-opacity tap-target hover:bg-white/10 hover:text-white focus-visible:opacity-100"
+            :class="section.pinned
+              ? 'text-(--ui-primary)'
+              : 'text-(--chat-muted) pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100'"
+            :aria-label="pinLabel(section.pinned)"
+            :title="pinLabel(section.pinned)"
+            :disabled="pinsDisabled"
+            @click.stop="togglePin(session.id)"
+          >
+            <UIcon name="i-lucide-pin" class="size-3.5" />
+          </button>
+        </div>
       </div>
     </div>
 

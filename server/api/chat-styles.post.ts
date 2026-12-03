@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { CHAT_COLORS, CHAT_ICONS } from '../../shared/chat-style'
-import { MAX_PIN_BODY_BYTES } from '../utils/body'
+import { MAX_CHAT_STYLE_BODY_BYTES } from '../utils/body'
 import { setChatStyle } from '../utils/chat-styles'
 import { isReadOnly } from '../utils/readonly'
 import { SESSION_ID } from '../utils/session-id'
@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
   if (isReadOnly()) {
     throw createError({ statusCode: 403, statusMessage: 'Read-only mode' })
   }
-  const parsed = bodySchema.safeParse(await readJsonLimited(event, MAX_PIN_BODY_BYTES))
+  const parsed = bodySchema.safeParse(await readJsonLimited(event, MAX_CHAT_STYLE_BODY_BYTES))
   if (!parsed.success) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid chat style' })
   }
