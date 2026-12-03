@@ -713,7 +713,7 @@ onBeforeUnmount(() => {
       @add-files="addAttachments"
       @remove-attachment="dropAttachment"
     >
-      <template #trailing>
+      <template #before-actions>
         <ChatNotices :items="notices" />
       </template>
     </ChatComposer>

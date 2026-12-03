@@ -322,6 +322,7 @@ onBeforeUnmount(() => {
           @paste="onPaste"
         />
 
+        <slot name="before-actions" />
         <UButton
           v-if="busy"
           icon="i-lucide-square"
@@ -347,7 +348,6 @@ onBeforeUnmount(() => {
         >
           <LoadingIndicator v-if="sending || awaitingSteer" class="size-4" />
         </UButton>
-        <slot name="trailing" />
       </div>
     </div>
   </form>

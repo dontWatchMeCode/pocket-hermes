@@ -116,7 +116,7 @@ async function submit() {
           @add-files="addAttachments"
           @remove-attachment="removeAttachment"
         >
-          <template #trailing>
+          <template #before-actions>
             <ChatNotices :items="notices" />
           </template>
         </ChatComposer>

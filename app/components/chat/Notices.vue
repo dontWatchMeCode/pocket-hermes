@@ -31,7 +31,9 @@ watch(() => props.items.length, (count) => {
       icon="i-lucide-info"
       color="neutral"
       variant="ghost"
-      class="relative size-8 shrink-0 justify-center rounded-full bg-orange-400/10 text-orange-300 tap-target hover:bg-orange-400/20"
+      size="sm"
+      class="relative size-8 shrink-0 justify-center rounded-full text-orange-300 tap-target hover:bg-orange-400/10"
+      :class="{ 'bg-orange-400/10': open }"
       :aria-label="label"
       :title="label"
     />
