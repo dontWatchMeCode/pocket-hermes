@@ -260,7 +260,7 @@ onBeforeUnmount(() => {
       {{ announcement }}
     </p>
     <!-- Desktop has no header: the top padding clears the floating info button for the first row. -->
-    <div ref="content" class="chat-lane py-3 text-[15px] leading-normal md:pt-(--chat-info-clear)" :class="revealed ? 'enter-fade' : 'opacity-0'">
+    <div ref="content" class="chat-lane py-3 text-[15px] leading-[1.65] md:pt-(--chat-info-clear)" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="(row, index) in rows"
         :key="row.id"
