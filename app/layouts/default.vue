@@ -59,13 +59,13 @@ watch(() => mock.value, (on) => {
     <aside
       class="hidden w-[calc(17rem+env(safe-area-inset-left))] shrink-0 flex-col border-r border-(--ui-border) bg-(--chat-sidebar) pt-5 pl-[env(safe-area-inset-left)] md:flex"
     >
-      <div class="flex items-center gap-2.5 px-5 pb-5 text-base font-semibold tracking-tight">
-        <UIcon name="i-lucide-orbit" class="size-5 text-neutral-400" />
-        Hermes
-        <span v-if="readonly" class="ml-auto rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-          read-only
-        </span>
-      </div>
+      <!-- The page header with its badge is md:hidden, so desktop shows read-only here. -->
+      <span
+        v-if="readonly"
+        class="mr-5 self-end rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-400"
+      >
+        read-only
+      </span>
       <SessionList
         :groups="groups"
         :active-id="activeId"
