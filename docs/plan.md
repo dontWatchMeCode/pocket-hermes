@@ -182,11 +182,11 @@ newer recovery races are harness-tested only):
   the composer/Stop/answer controls, the attach button and the sidebar icon picker are
   disabled, and the sidebar shows a read-only badge.
   Reads, live events and mock mode still work.
-- A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
-  composer with the real error — close code and reason included — and a Reconnect button; the
-  bar grows in height, never in width. It appears on a socket close or attach failure, not for
-  a chat switch or a history load, and while attached the same error is
-  printed above the prompts. `?mock=1` has a "Simulate disconnect" toggle for the same state.
+- An orange info button next to Send or Stop opens chat notices without dimming the transcript
+  or taking space above the composer. It holds connection details and Reconnect, history
+  errors and Retry, attachment failures, unconfirmed submissions or replies, and steer notices.
+  `?mock=1` has a "Simulate disconnect" toggle for the same connection notice. Approval and
+  clarification prompts stay inline.
 - Approval and clarify prompts arrive as server→client JSON-RPC requests and are answered
   inline (`respond` for approvals, `clarify.lock` with `question_id` for questions). A batch
   shows one question at a time and ignores a second answer while one is in flight; questions

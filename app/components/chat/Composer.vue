@@ -347,6 +347,7 @@ onBeforeUnmount(() => {
         >
           <LoadingIndicator v-if="sending || awaitingSteer" class="size-4" />
         </UButton>
+        <slot name="trailing" />
       </div>
     </div>
   </form>

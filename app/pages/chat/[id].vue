@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ChatNotice } from '~/components/chat/Notices.vue'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
@@ -318,12 +319,46 @@ const thinking = computed(() => {
     ? part.data.state === 'running'
     : (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming')
 })
-// The transcript is on screen but the socket is not attached: fade it, float the bar.
-// In mock mode a toggle drives the same state so it can be checked without killing anything.
 const stale = computed(() => mock.value ? mockDisconnected.value : reconnecting.value)
 const staleMessage = computed(() => mock.value
   ? 'Simulated disconnect — nothing was contacted.'
   : (error.value?.message ?? 'Reconnecting to the gateway…'))
+
+const notices = computed<ChatNotice[]>(() => {
+  const items: ChatNotice[] = []
+  if (stale.value) {
+    items.push({ id: 'connection', title: 'Reconnecting', detail: staleMessage.value, actions: [{ label: 'Reconnect', run: reconnect }] })
+  } else if (!mock.value && error.value && error.value.message !== historyError.value?.message) {
+    items.push({ id: 'gateway', title: 'Gateway notice', detail: error.value.message })
+  }
+  if (!mock.value && historyError.value) {
+    items.push({ id: 'history', title: 'Saved history unavailable', detail: historyError.value.message, actions: [{ label: 'Retry saved history', run: () => void checkRecovery() }] })
+  }
+  if (attachmentError.value) items.push({ id: 'attachment', title: 'Attachment not added', detail: attachmentError.value })
+  if (mock.value) return items
+  if (uncertain.value || uncertainPrompt.value) {
+    const actions: ChatNotice['actions'] = [{ label: 'Dismiss', run: dismissPending }]
+    if (uncertainPrompt.value) {
+      actions.unshift({ label: 'Copy to draft', run: copyPending, disabled: !!input.value.trim(), close: true })
+    }
+    items.push({
+      id: 'submission',
+      title: 'Submission not confirmed',
+      detail: uncertainPrompt.value && input.value.trim()
+        ? 'Check history before resending. Clear your current draft to copy this submission, or dismiss the notice to send again.'
+        : 'Check history before resending. Dismiss this notice to send again.',
+      text: uncertainPrompt.value,
+      actions
+    })
+  }
+  for (const reply of unsavedReplies.value) {
+    items.push({ id: `reply-${reply.id}`, title: 'Received reply not confirmed in saved history', text: reply.text, actions: [{ label: 'Dismiss received reply', run: () => dismissReply(reply.id) }] })
+  }
+  for (const notice of steerNotices.value) {
+    items.push({ id: `steer-${notice.id}`, title: 'Steer notice', detail: notice.message, text: notice.text, actions: [{ label: 'Dismiss steer notice', run: () => dismissSteerNotice(notice.id) }] })
+  }
+  return items
+})
 
 function retryOlder() {
   olderError.value = false
@@ -531,8 +566,6 @@ onBeforeUnmount(() => {
         :loading-older="loadingOlder"
         :older-error="olderError"
         :thinking="thinking"
-        class="transition-opacity"
-        :class="stale ? 'pb-24 opacity-40' : ''"
         @revealed="transcriptRevealed = true"
         @load-older="loadOlder"
         @retry-older="retryOlder"
@@ -543,14 +576,7 @@ onBeforeUnmount(() => {
       >
         <!-- Desktop has no header: clear the floating info button, as the transcript does. -->
         <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8 md:pt-(--chat-info-clear)">
-          <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
-            {{ historyError.message }}
-            <button type="button" class="relative underline tap-target" @click="checkRecovery()">
-              Retry
-            </button>
-          </div>
-
-          <div v-else-if="!initialising" class="flex flex-col items-center gap-2 py-16 text-center">
+          <div v-if="!historyError && !initialising" class="flex flex-col items-center gap-2 py-16 text-center">
             <p class="text-base font-medium text-neutral-300">
               New conversation
             </p>
@@ -561,35 +587,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- The transcript is stale while the socket is down: fade it and float the status
-           bar over its lower edge, just above the composer. -->
       <!-- Live regions must exist before their text changes, or nothing is announced. -->
       <p class="sr-only" role="status">
-        {{ loadingShown ? 'Loading conversation…' : stale ? staleMessage : '' }}
+        {{ loadingShown ? 'Loading conversation…' : '' }}
       </p>
-
-      <div
-        v-if="stale && !loadingShown"
-        class="absolute inset-x-0 bottom-0 z-20 px-3 pb-2"
-      >
-        <!-- Shrinks to the message, so a short one stays a one-line pill; a long error wraps
-             up to the cap with the dot and button centred against it. -->
-        <div class="mx-auto flex w-fit max-w-[min(100%,28rem)] items-center gap-2.5 rounded-2xl border border-(--ui-border) bg-(--ui-bg-elevated) py-1.5 pr-1.5 pl-3.5 text-[13px] leading-5 shadow-lg">
-          <LoadingIndicator class="size-3.5 text-(--chat-muted)" />
-          <p class="min-w-0 whitespace-pre-wrap break-words text-neutral-300">
-            {{ staleMessage }}
-          </p>
-          <UButton
-            color="neutral"
-            variant="soft"
-            size="sm"
-            class="relative shrink-0 rounded-xl tap-target"
-            @click="reconnect"
-          >
-            Reconnect
-          </UButton>
-        </div>
-      </div>
 
       <div
         v-if="loadingShown"
@@ -632,42 +633,6 @@ onBeforeUnmount(() => {
         @answer="onAnswer"
         @vacated="composer?.focus()"
       />
-      <details
-        v-for="reply in mock ? [] : unsavedReplies"
-        :key="reply.id"
-        class="mb-2 rounded-xl border border-amber-500/30 p-3 text-sm"
-      >
-        <summary class="cursor-pointer text-amber-400">
-          Received reply not confirmed in saved history
-        </summary>
-        <pre class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words">{{ reply.text }}</pre>
-        <button type="button" class="mt-1 min-h-10 underline" @click="dismissReply(reply.id)">
-          Dismiss received reply
-        </button>
-      </details>
-      <div v-for="notice in mock ? [] : steerNotices" :key="notice.id" class="mb-2 rounded-xl border border-amber-500/30 p-3 text-sm">
-        <p class="text-amber-400" role="status">
-          {{ notice.message }}
-        </p>
-        <p class="mt-1 whitespace-pre-wrap break-words">
-          {{ notice.text }}
-        </p>
-        <button type="button" class="mt-1 min-h-10 underline" @click="dismissSteerNotice(notice.id)">
-          Dismiss steer notice
-        </button>
-      </div>
-      <p v-if="!mock && error && !stale && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
-        {{ error.message }}
-      </p>
-      <p v-if="!mock && historyError && hasContent" class="pb-2 text-sm text-(--ui-error)" role="alert">
-        {{ historyError.message }}
-        <button type="button" class="relative underline tap-target" @click="checkRecovery()">
-          Retry saved history
-        </button>
-      </p>
-      <p v-if="attachmentError" class="pb-2 text-sm text-(--ui-error)" role="alert">
-        {{ attachmentError }}
-      </p>
       <div
         v-if="commandOutput"
         class="mb-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) px-3 py-2"
@@ -688,25 +653,6 @@ onBeforeUnmount(() => {
         </div>
         <pre class="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-neutral-300">{{ commandOutput.text }}</pre>
       </div>
-      <p v-if="!mock && (uncertain || uncertainPrompt)" class="pb-2 text-sm text-amber-400" role="status">
-        A previous submission could not be confirmed. Check history, then copy it to the draft or dismiss this notice to send again.
-        <button
-          v-if="uncertainPrompt"
-          type="button"
-          class="relative underline tap-target"
-          @click="copyPending"
-        >
-          Copy to draft
-        </button>
-        <button
-          type="button"
-          class="relative ml-2 underline tap-target"
-          aria-label="Dismiss the unconfirmed submission notice"
-          @click="dismissPending"
-        >
-          Dismiss
-        </button>
-      </p>
     </div>
 
     <!-- One compact trigger; the labelled switches live in a popover so nothing is guesswork
@@ -766,7 +712,11 @@ onBeforeUnmount(() => {
       @stop="mock ? toggleWorking() : stop()"
       @add-files="addAttachments"
       @remove-attachment="dropAttachment"
-    />
+    >
+      <template #trailing>
+        <ChatNotices :items="notices" />
+      </template>
+    </ChatComposer>
 
     <!-- Fixed to the viewport's top right: in the phone header's empty right side, over the
          transcript's top corner on desktop. Rows scroll under it like under any floating button. -->

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ChatNotice } from '~/components/chat/Notices.vue'
 import { randomId } from '~~/shared/ids'
 import { parseSlashCommand } from '~~/shared/composer-triggers'
 import { handoffDraft } from '~~/shared/start-handoff'
@@ -14,6 +15,10 @@ const router = useRouter()
 const creating = ref(false)
 const readonly = useReadOnly()
 const error = ref('')
+const notices = computed<ChatNotice[]>(() => [
+  ...(error.value ? [{ id: 'session', title: 'New chat unavailable', detail: error.value }] : []),
+  ...(attachmentError.value ? [{ id: 'attachment', title: 'Attachment not added', detail: attachmentError.value }] : [])
+])
 let requestId: string | undefined
 let disposed = false
 onBeforeUnmount(() => {
@@ -110,11 +115,12 @@ async function submit() {
           @submit="submit"
           @add-files="addAttachments"
           @remove-attachment="removeAttachment"
-        />
+        >
+          <template #trailing>
+            <ChatNotices :items="notices" />
+          </template>
+        </ChatComposer>
       </div>
-      <p v-if="error || attachmentError" class="px-4 pt-3 text-center text-sm text-(--ui-error)" role="alert">
-        {{ error || attachmentError }}
-      </p>
     </div>
   </div>
 </template>

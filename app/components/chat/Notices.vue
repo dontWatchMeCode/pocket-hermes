@@ -1,0 +1,70 @@
+<script lang="ts">
+export interface ChatNotice {
+  id: string
+  title: string
+  detail?: string
+  text?: string
+  actions?: Array<{ label: string, run: () => void, disabled?: boolean, close?: boolean }>
+}
+</script>
+
+<script setup lang="ts">
+const props = defineProps<{ items: ChatNotice[] }>()
+const open = ref(false)
+const label = computed(() => `Chat notices (${props.items.length})`)
+
+watch(() => props.items.length, (count) => {
+  if (!count) open.value = false
+})
+</script>
+
+<template>
+  <span class="sr-only" role="status">{{ items.length ? label : '' }}</span>
+  <UPopover
+    v-if="items.length"
+    v-model:open="open"
+    :content="{ side: 'top', align: 'end', sideOffset: 10, collisionPadding: 12 }"
+    arrow
+  >
+    <UButton
+      type="button"
+      icon="i-lucide-info"
+      color="neutral"
+      variant="ghost"
+      class="relative size-8 shrink-0 justify-center rounded-full bg-orange-400/10 text-orange-300 tap-target hover:bg-orange-400/20"
+      :aria-label="label"
+      :title="label"
+    />
+    <template #content>
+      <div class="max-h-[min(60dvh,24rem)] w-[min(24rem,calc(100vw-1.5rem))] overflow-auto overscroll-contain px-3 py-2.5">
+        <p class="pb-2 text-sm font-medium">
+          Chat notices
+        </p>
+        <ul class="divide-y divide-(--ui-border)">
+          <li v-for="item in items" :key="item.id" class="py-2 text-sm">
+            <p class="font-medium">
+              {{ item.title }}
+            </p>
+            <p v-if="item.detail" class="mt-1 whitespace-pre-wrap break-words text-(--chat-muted)">
+              {{ item.detail }}
+            </p>
+            <pre v-if="item.text" class="mt-2 max-h-40 overflow-auto rounded-lg bg-(--ui-bg-elevated) p-2 text-xs whitespace-pre-wrap break-words">{{ item.text }}</pre>
+            <div v-if="item.actions?.length" class="mt-1 flex flex-wrap gap-2">
+              <UButton
+                v-for="action in item.actions"
+                :key="action.label"
+                type="button"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                :label="action.label"
+                :disabled="action.disabled"
+                @click="action.run(); if (action.close) open = false"
+              />
+            </div>
+          </li>
+        </ul>
+      </div>
+    </template>
+  </UPopover>
+</template>
