@@ -18,7 +18,8 @@ import dockerfile from '@shikijs/langs/dockerfile'
 import xml from '@shikijs/langs/xml'
 import toml from '@shikijs/langs/toml'
 import graphql from '@shikijs/langs/graphql'
-import { markdownPropFilter, markdownSecurityOptions } from '~~/shared/markdown-security'
+import jsx from '@shikijs/langs/jsx'
+import { markdownExternalLinks, markdownPropFilter, markdownSecurityOptions } from '~~/shared/markdown-security'
 import { mediaImagePlugin } from '~~/shared/media'
 import MarkdownImage from './MarkdownImage.vue'
 
@@ -30,9 +31,13 @@ export default defineMarkdownComponent({
     // filtered: no active tags, no event handlers, no javascript: or data: URLs.
     security(markdownSecurityOptions),
     markdownPropFilter,
+    markdownExternalLinks,
     mediaImagePlugin,
     shiki({
-      languages: [html, css, python, sql, go, rust, java, c, cpp, ruby, php, swift, kotlin, diff, dockerfile, xml, toml, graphql]
+      // Comark still registers its own defaults (vue, tsx, svelte, javascript, typescript,
+      // bash/shell, json, yaml, astro, and `md`/`markdown` via its `mdc` language) when
+      // `languages` is set; these are the extras it does not carry.
+      languages: [html, css, python, sql, go, rust, java, c, cpp, ruby, php, swift, kotlin, diff, dockerfile, xml, toml, graphql, jsx]
     })
   ],
   class: '*:first:mt-0 *:last:mb-0'

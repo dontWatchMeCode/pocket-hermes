@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stripAnsi } from '~~/shared/ansi'
 import { displayValue, type ToolActivity } from '~~/shared/chat'
 import { TOOL_ISSUES, toolPreview, toolTitle } from '~~/shared/chat-presentation'
 
@@ -9,7 +10,8 @@ const title = computed(() => toolTitle(props.tool.name))
 const preview = computed(() => toolPreview(props.tool))
 const status = computed(() => TOOL_ISSUES[props.tool.state])
 const input = computed(() => displayValue(props.tool.input))
-const output = computed(() => displayValue(props.tool.output))
+// A tool prints terminal bytes: colour codes and hyperlink payloads are not text.
+const output = computed(() => stripAnsi(displayValue(props.tool.output)))
 </script>
 
 <template>

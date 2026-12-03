@@ -203,6 +203,16 @@ html.dark .shiki span {
   line-height: 1.5;
 }
 
+/* A table is as wide as its cells need, and the bubble is `fit-content`: without this the
+   min-content width of a wide table would stretch the reply past the lane. A block box can
+   hold its own scroll, which a table box cannot. */
+.chat-bubble table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
 .chat-bubble :is(th, td) {
   padding: 0.375rem 0.75rem;
   font-size: inherit;

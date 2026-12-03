@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseMarkdown } from '@comark/nuxt/parse'
 import security from '@comark/nuxt/plugins/security'
-import { markdownPropFilter, markdownSecurityOptions } from '../shared/markdown-security.ts'
+import { markdownExternalLinks, markdownPropFilter, markdownSecurityOptions } from '../shared/markdown-security.ts'
 import { mediaImagePlugin } from '../shared/media.ts'
 
 async function parse(markdown: string) {
-  const tree = await parseMarkdown(markdown, { plugins: [security(markdownSecurityOptions), markdownPropFilter, mediaImagePlugin] })
+  const tree = await parseMarkdown(markdown, { plugins: [security(markdownSecurityOptions), markdownPropFilter, markdownExternalLinks, mediaImagePlugin] })
   return JSON.stringify(tree.nodes)
 }
 
@@ -50,4 +50,15 @@ test('MEDIA image previews survive the real Markdown security pipeline', async (
   const output = await parse('MEDIA:/opt/data/cache/scratch/images/test-image.jpg')
   assert.match(output, /"img"/)
   assert.match(output, /"src":"\/api\/media\?path=%2Fopt%2Fdata%2Fcache%2Fscratch%2Fimages%2Ftest-image\.jpg"/)
+})
+
+test('web links open in a new tab; in-app and mailto links do not', async () => {
+  const output = await parse('[web](https://example.com/a?b=1) and [mail](mailto:x@y.z) and [rel](/docs)')
+  const link = (href: string) => output.slice(output.indexOf(`"href":"${href}"`))
+  assert.match(link('https://example.com/a?b=1'), /"target":"_blank","rel":"noopener noreferrer"/)
+  assert.doesNotMatch(link('mailto:x@y.z'), /"target"/)
+  assert.doesNotMatch(link('/docs'), /"target"/)
+  // Raw HTML links take the same treatment, and the URL policy still rejects script URLs.
+  assert.match(await parse('<a href="http://example.com">x</a>'), /"target":"_blank"/)
+  assert.doesNotMatch(await parse('<a href="javascript:alert(1)">x</a>'), /"target"/)
 })

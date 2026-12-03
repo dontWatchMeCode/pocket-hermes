@@ -158,6 +158,57 @@ function toggleDetail(id: string, open: boolean) {
   else openDetails.delete(id)
 }
 
+// One copy button per turn, under its last reply text: commentary between tools is not the answer.
+const answerRows = computed(() => {
+  const ids = new Set<string>()
+  let last = ''
+  for (const row of rows.value) {
+    if (row.type === 'text' && row.role === 'user') {
+      if (last) ids.add(last)
+      last = ''
+    } else if (row.type === 'text') last = row.id
+  }
+  if (last) ids.add(last)
+  return ids
+})
+
+// Copy feedback belongs to one row at a time: the label flips to "Copied" and back.
+const copiedRow = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+const COPY_FEEDBACK_MS = 1500
+
+/** Clipboard API needs a secure context; an offscreen selection is the fallback. */
+async function writeClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.append(area)
+    area.select()
+    try {
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      area.remove()
+    }
+  }
+}
+
+async function copyAnswer(id: string, text: string) {
+  clearTimeout(copyTimer)
+  copiedRow.value = (await writeClipboard(text)) ? id : ''
+  if (!copiedRow.value) return
+  copyTimer = setTimeout(() => {
+    copiedRow.value = ''
+  }, COPY_FEEDBACK_MS)
+}
+
 async function toBottom() {
   await nextTick()
   release()
@@ -236,6 +287,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   release()
   clearTimeout(revealTimer)
+  clearTimeout(copyTimer)
   cancelAnimationFrame(frame)
   resize?.disconnect()
   near.value?.disconnect()
@@ -334,14 +386,26 @@ onBeforeUnmount(() => {
           :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
         >
           <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" :steer="isSteerRow(row)" />
-          <div v-else class="chat-bubble">
-            <Suspense @resolve="settled(); markdownReady()">
-              <ChatComark
-                :value="row.part.text"
-                :streaming="isPartStreaming(row.part)"
-                class="[&_img]:max-h-[70vh] [&_img]:max-w-full [&_img]:rounded-lg [&_img]:object-contain"
-              />
-            </Suspense>
+          <div v-else class="flex w-full min-w-0 flex-col items-start">
+            <div class="chat-bubble">
+              <Suspense @resolve="settled(); markdownReady()">
+                <ChatComark
+                  :value="row.part.text"
+                  :streaming="isPartStreaming(row.part)"
+                  class="[&_img]:max-h-[70vh] [&_img]:max-w-full [&_img]:rounded-lg [&_img]:object-contain"
+                />
+              </Suspense>
+            </div>
+            <button
+              v-if="answerRows.has(row.id) && !isPartStreaming(row.part)"
+              type="button"
+              class="relative mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs text-(--chat-muted) transition-colors hover:text-(--ui-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ui-text)"
+              :aria-label="copiedRow === row.id ? 'Answer copied' : 'Copy answer'"
+              @click="copyAnswer(row.id, row.part.text)"
+            >
+              <UIcon :name="copiedRow === row.id ? 'i-lucide-check' : 'i-lucide-copy'" class="size-3.5" />
+              <span aria-live="polite">{{ copiedRow === row.id ? 'Copied' : '' }}</span>
+            </button>
           </div>
         </div>
         <div v-else class="flex items-center gap-2 px-1 pb-3 text-sm text-(--chat-muted)">
