@@ -40,12 +40,12 @@ watch(() => props.items.length, (count) => {
     />
     <template #content>
       <div class="max-h-[min(60dvh,24rem)] w-[min(24rem,calc(100vw-1.5rem))] overflow-auto overscroll-contain px-3 py-2.5">
-        <p class="pb-2 text-sm font-medium">
+        <p class="pb-1 text-sm font-medium">
           Chat notices
         </p>
         <ul class="divide-y divide-(--ui-border)">
           <li v-for="item in items" :key="item.id" class="py-2 text-sm">
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <p class="min-w-0 font-medium">
                 {{ item.title }}
               </p>
@@ -56,6 +56,7 @@ watch(() => props.items.length, (count) => {
                 variant="link"
                 size="sm"
                 class="relative shrink-0 px-0 py-0 text-(--chat-muted) hover:text-(--ui-text) tap-target"
+                :ui="{ trailingIcon: 'size-3' }"
                 :label="item.headerAction.label"
                 :trailing-icon="item.headerAction.icon"
                 @click="item.headerAction.run()"
