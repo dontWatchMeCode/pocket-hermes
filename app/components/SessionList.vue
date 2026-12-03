@@ -123,10 +123,11 @@ function stateLabel(state: string) {
         v-else
         ref="searchInput"
         v-model="query"
+        color="neutral"
         icon="i-lucide-search"
         placeholder="Search chats"
         class="w-full"
-        :ui="{ base: 'h-10' }"
+        :ui="{ base: 'h-10 focus-visible:outline-none focus-visible:ring-accented' }"
         aria-label="Search chats"
         @keydown.esc="closeSearch(true)"
         @blur="onSearchBlur"
