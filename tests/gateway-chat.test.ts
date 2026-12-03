@@ -1113,3 +1113,67 @@ test('a steer reaches the running turn and stays; a refused one is taken back', 
   // The prompt and the accepted steer; the refused one is gone.
   assert.deepEqual(chat.messages.value.filter(message => message.role === 'user').map(message => message.parts[0]?.type === 'text' && message.parts[0].text), ['Go', 'use pnpm'])
 })
+
+test('a refused steer does not split streaming text', async (t) => {
+  gateway(() => runtime, { 'session.steer': { status: 'rejected' } })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'First ', offset: 0, segment: 0 } })
+  assert.equal(await chat.steer('try this'), false)
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'second', offset: 6, segment: 0 } })
+  assert.deepEqual(chat.messages.value.filter(message => message.role === 'assistant').flatMap(message => message.parts), [
+    { type: 'text', text: 'First second', state: 'streaming' }
+  ])
+})
+
+test('Stop stays available and a steer accepted after completion is reported', async (t) => {
+  let acknowledge = () => {}
+  gateway()
+  const original = harness.server
+  harness.server = (socket, frame) => {
+    if (frame.method !== 'session.steer') return original(socket, frame)
+    acknowledge = () => socket.receive({ id: frame.id, result: { status: 'queued' } })
+    return undefined
+  }
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  const steer = chat.steer('try this')
+  await drain()
+  assert.equal(chat.sending.value, false)
+  assert.equal(chat.steering.value, true)
+  await chat.stop()
+  assert.equal(calls('session.interrupt').length, 1)
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'Done' } })
+  acknowledge()
+  assert.equal(await steer, true)
+  assert.match(chat.steerNotices.value[0]?.message ?? '', /accepted.*changed/)
+  assert.equal(chat.steerNotices.value[0]?.text, 'try this')
+  assert.equal(chat.steering.value, false)
+})
+
+test('a steer timeout leaves an unconfirmed notice instead of inviting a retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  gateway()
+  const original = harness.server
+  harness.server = (socket, frame) => frame.method === 'session.steer' ? undefined : original(socket, frame)
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  const steer = chat.steer('try this')
+  await drain()
+  t.mock.timers.tick(20_000)
+  assert.equal(await steer, true)
+  assert.match(chat.steerNotices.value[0]?.message ?? '', /Could not confirm/)
+  const second = chat.steer('another steer')
+  await drain()
+  t.mock.timers.tick(20_000)
+  assert.equal(await second, true)
+  assert.deepEqual(chat.steerNotices.value.map(notice => notice.text), ['try this', 'another steer'])
+  chat.dismissSteerNotice(chat.steerNotices.value[1]!.id)
+  assert.deepEqual(chat.steerNotices.value.map(notice => notice.text), ['try this'])
+})

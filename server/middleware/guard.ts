@@ -1,4 +1,4 @@
-import { MAX_BODY_BYTES } from '../utils/body'
+import { MAX_BODY_BYTES, MAX_PIN_BODY_BYTES } from '../utils/body'
 import { MAX_UPLOAD_BODY } from '../utils/uploads'
 import { hostAllowed, originAllowed } from '../utils/host'
 import { requestAllowed } from '../utils/request-limit'
@@ -23,7 +23,8 @@ export default defineEventHandler((event) => {
   }
 
   // A cheap refusal before any body is read; routes still cap their own reader.
-  const limit = event.path.split('?')[0] === '/api/upload' ? MAX_UPLOAD_BODY : MAX_BODY_BYTES
+  const path = event.path.split('?')[0]
+  const limit = path === '/api/upload' ? MAX_UPLOAD_BODY : path === '/api/pins' ? MAX_PIN_BODY_BYTES : MAX_BODY_BYTES
   const declared = Number(getRequestHeader(event, 'content-length') ?? 0)
   if (declared > limit) {
     throw createError({ statusCode: 413, statusMessage: 'Payload too large' })

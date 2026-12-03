@@ -93,20 +93,27 @@ newer recovery races are harness-tested only):
   closing it — by that toggle, the back button or a fresh URL — re-arms all three. The
   trigger is labelled "Chat info" ("Chat info (mock chat)" while mock) and takes focus back
   after the toggle remounts the page; the flag is dropped if that navigation fails.
-- Attachments: the paperclip, a paste or a drop queues up to four files (16 MiB each) as chips
-  with an image thumbnail, size and a remove button. Bytes stay in the browser until send; Nitro
-  then stages the file under the dashboard's managed root (`/api/files/upload-stream`, cookie
-  session — the dashboard surface disables the browser upload route), and the gateway's
-  `file.attach` / `image.attach` turns that path into the reference prepended to the prompt. The
-  client never names a path: the proxy accepts only a path under this box's staging directory
+- Attachments: the attach button, a paste or a drop queues up to four files (16 MiB each) as
+  chips with an image thumbnail (or a file icon), size and a remove button. The start page
+  takes the same chips and hands them, with the typed text, to the new chat once its history
+  is applied; if navigation does not land there, the chips come back on the start page. Bytes
+  stay in the browser until send; Nitro then stages the file under the dashboard's managed
+  root (`/api/files/upload-stream`, cookie session — the dashboard surface disables the
+  browser upload route). A `file.attach` adds its `@file:` reference to the prompt text, while
+  `image.attach` binds the image to the session and the gateway appends its own `@image:` line
+  to the stored row — images are never prepended as prompt text. The client never names a
+  path: the proxy accepts only a path under this box's staging directory
   (`…/uploads/pwa-<uuid>-…`), and the upload route checks the decoded byte size (16 MiB) rather
   than the character count. Read-only refuses the upload and both attach methods. Staged files
   stay under the gateway's `uploads/` because a path attach references them in place; a definite
   attach failure discards its copy, and staging files older than a week (or beyond 300) are
   swept — so a transcript older than that may reference a removed staging file. Removing an
-  already-attached image detaches it first, and the chip stays if that fails. A turn may carry
-  files and no text (the transcript lists their names), and in `?mock=1` the chips are shown
-  with no upload or attach traffic.
+  already-attached image detaches it first, and the chip stays if that fails. A failed send
+  returns the typed text and the picked chips to the composer. A turn may carry files and no
+  text (the transcript lists their names), and in `?mock=1` the chips are shown with no upload
+  or attach traffic. A sent or stored user row draws its images as thumbnails that open a
+  fullscreen lightbox and its files as name chips, parsed from the same `@file:`/`@image:`
+  lines the live bubble writes.
 - Composer commands: `/` opens a debounced `complete.slash` palette (commands, aliases and
   project skills; the gateway ranks them), and `@` opens `complete.path` for `@file:`/`@folder:`/
   `@url:`/`@image:`/`@tool:`/`@git:` refs plus `@diff`/`@staged`. ↑/↓ moves the highlighted row
@@ -120,11 +127,20 @@ newer recovery races are harness-tested only):
   A completion response that lands after a newer query or a dismissal is discarded.
   The start page completes session-less; its first line (prompt or command) runs on the new
   chat once it is attached and its history is applied, not merely on attach.
-- Steer: mid-turn, typed text (no files, not a slash command) goes out with Enter as
-  `session.steer`; the model reads it after its running tool, without an interrupt. The steer
-  shows under what has streamed, marked "Steer", and the reply continues in a new bubble below
-  it; a running tool still finishes in the bubble above. A refused steer is taken back and the
-  words return to the composer. Unverified: whether Hermes stores a steer as its own user row
+- Steer: mid-turn, plain text without files goes out with Enter as
+  `session.steer`; the model reads it after its running tool, without an interrupt. Nothing is
+  shown in the transcript until the gateway accepts it: a `queued`/`redirected` answer inserts
+  the steer under what has streamed, marked "Steer", and the reply continues in a new bubble
+  below it, while a running tool still finishes in the bubble above — unless the runtime or the
+  turn changed meanwhile, which reports the acceptance instead. While the answer is pending the
+  Send button spins and no other line can be sent (local commands excepted); typing and Stop stay
+  available. A refused steer (`rejected`/`voice_stopped`, an
+  undelivered-correction reason, or a JSON-RPC error with a code) puts nothing in the transcript and returns
+  the words to an empty composer; if a draft is already there it stays and "Steer not sent. Your
+  current draft was kept." is posted above the composer with the refused words. A timeout or an
+  unrecognised answer posts "Could not confirm steer delivery…" and does not restore the words,
+  so a steer that may have landed is not sent twice; each notice is dismissible. A refused steer
+  no longer splits streaming text. Unverified: whether Hermes stores a steer as its own user row
   (the desktop app treats it as text injected into a tool result).
   `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
   else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
@@ -142,20 +158,24 @@ newer recovery races are harness-tested only):
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
   pin, and it moves to a "Pinned" section above the date groups in every browser.
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
-  temp file per save and a 48 KB body cap, so a stale browser cannot drop another client's pins;
-  a corrupt file is renamed to `.corrupt` rather than overwritten.
+  temp file per save and a 101,532-byte body cap (500 ids at 200 characters, about 102 KB), so a
+  stale browser cannot drop another client's pins; a corrupt file is renamed to `.corrupt` rather
+  than overwritten.
   Pinned rows reorder by drag (SortableJS via `useSortable`; hold 200 ms on touch so a swipe still
-  scrolls) or Alt+↑/↓ on a focused row. `POST /api/pins {order}` merges into the stored list:
-  pins the order does not name keep their place after it, ids no longer pinned are ignored.
+  scrolls) or Alt+↑/↓ on a focused row, both stopping at either end. `POST /api/pins {order}`
+  merges into the stored list: pins the order does not name keep their place after it, ids no
+  longer pinned are ignored. Only the rows the sidebar renders move — a pin outside that window
+  keeps its stored slot, so a drag or keypress cannot demote it.
   Sorting is off while searching, in read-only and in mock mode.
 - Chat icons: click a row's icon to pick one of 24 icons and 10 colors; each pick saves at once.
   Stored like pins (`NUXT_CHAT_STYLES_FILE`, default `.data/chat-styles.json`, same JSON-file
   store) via `POST /api/chat-styles {id, style}`; `style: null` or the default drops the entry.
   Choices are an allowlist in `shared/chat-style.ts`, checked on both sides.
 - `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
-  `session.create`, `session.interrupt`, `clarify.lock`, command execution
-  (`command.dispatch`/`slash.exec`; `/` and `@` completions still resolve), every
-  approval/answer frame and pin writes; the composer/Stop/answer controls and the paperclip are
+  `session.create`, `session.interrupt`, `session.steer`, `clarify.lock`, command execution
+  (`command.dispatch`/`slash.exec`; `/` and `@` completions still resolve), `file.attach`/
+  `image.attach`/`image.detach`, every approval/answer frame, pin writes and chat-style writes;
+  the composer/Stop/answer controls, the attach button and the sidebar icon picker are
   disabled, and the sidebar shows a read-only badge.
   Reads, live events and mock mode still work.
 - A dropped socket fades the transcript and floats a status bar (`max-width: 450px`) above the
@@ -345,9 +365,10 @@ scope 3 (UI) are not started and not certified.
 ### Image previews
 
 - `MarkdownImage.vue` replaces rendered Markdown/`MEDIA:` images that fail to load with
-  an accessible filename + “Image unavailable” card. Composer thumbnails that cannot be
-  decoded use the same image-off icon while retaining their attachment name and remove
-  action. Working images are unchanged; no remote image permissions were loosened.
+  an accessible filename + “Image unavailable” card, and the same component backs user-message
+  thumbnails. Composer thumbnails that cannot be decoded use the same image-off icon while
+  retaining their attachment name and remove action. Working images are unchanged; no remote
+  image permissions were loosened.
   Run `MEDIA_TEST_URL=http://127.0.0.1:3310 node tests/media-fallback.browser.mjs`
   against a running app for the reply fallback, mobile width and broken/working composer
   thumbnails. The fixture uses mock mode and never sends files to the gateway.
@@ -359,9 +380,12 @@ scope 3 (UI) are not started and not certified.
   is a boundary only on a soft newline or a hard break (`  `, `\`, `<br>`). Only whole
   paragraph lines are considered, so inline fragments stay text; inline, fenced and indented
   code stay literal, and headings, blockquotes and tight list items remain literal.
-- `server/api/media.get.ts` forwards only to the Dashboard's own `/api/media` with its cookie.
-  `isImageMediaPath` accepts local absolute or `~/` paths ending in png/jpeg/gif/webp/bmp;
-  URLs, SVG, non-image extensions and remote paths are refused before any request. The
+- `server/api/media.get.ts` forwards to the Dashboard's own `/api/media` with its cookie. The
+  exception is a staged upload — a path under this box's `uploads/` staging directory — which
+  is read as raw bytes through the dashboard's `/api/files/download` under the same single read
+  slot, typed by its checked extension and bounded at 16 MiB. `isImageMediaPath` accepts local
+  absolute or `~/` paths ending in png/jpeg/gif/webp/bmp; URLs, SVG, non-image extensions and
+  remote paths are refused before any request. The
   dashboard resolves symlinks and enforces its image/screenshots/cache roots plus a 20 MiB
   image cap; the PWA caps the authenticated JSON body at 32 MiB, allows one active read with
   16 queued, and answers the 18th with 429 as deliberate backpressure (a failed read releases
@@ -484,7 +508,7 @@ scope 3 (UI) are not started and not certified.
   with a rounded field, and the new-chat page centres its composer under the prompt.
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
-- `pnpm test` runs 194 Node built-in tests in eighteen files: history mapping, raw-bound
+- `pnpm test` covers history mapping, raw-bound
   pagination, newest-page merge/retention/rewind, the top-of-history edge and the ambiguous
   queued/orphan tool result (`tests/history.test.ts`, 16 tests; `tests/history-edge.test.ts`,
   2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 22),
@@ -528,7 +552,7 @@ pnpm dev --port 3010        # http://127.0.0.1:3010
 pnpm build && PORT=3020 node .output/server/index.mjs
 ```
 
-Both credentials are read server-side only. `.env` is gitignored. The server reads nine names:
+Both credentials are read server-side only. `.env` is gitignored. The server reads ten names:
 `NUXT_HERMES_BASE_URL` (API server), `NUXT_HERMES_API_SERVER_KEY`, `NUXT_HERMES_DASHBOARD_URL`
 (Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`),
 `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`,

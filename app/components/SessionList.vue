@@ -2,7 +2,7 @@
 import type { SortableEvent } from 'sortablejs'
 import { useSortable } from '@vueuse/integrations/useSortable'
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
-import { movePin } from '~~/shared/pins'
+import { moveVisiblePin } from '~~/shared/pins'
 import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
 import { useReadOnly } from '~/composables/useReadOnly'
@@ -85,11 +85,10 @@ function setPinnedList(el: Element | ComponentPublicInstance | null) {
 const sortingOff = computed(() => pinsDisabled.value || !!needle.value)
 
 function movePinned(from: number, to: number) {
-  const ids = pinnedItems.value.map(item => item.id)
-  const [id] = ids.splice(from, 1)
-  if (!id || from === to) return
-  ids.splice(to, 0, id)
-  void reorderPins(ids)
+  const order = moveVisiblePin(pinned.value, pinnedItems.value.map(item => item.id), from, to)
+  if (!order) return false
+  void reorderPins(order)
+  return true
 }
 
 const sortable = useSortable(pinnedList, [], {
@@ -101,9 +100,10 @@ const sortable = useSortable(pinnedList, [], {
   // Sortable moved the node itself; put it back so Vue stays the only one ordering rows.
   onUpdate: (event: SortableEvent) => {
     const { item, from, oldIndex, newIndex } = event
+    if (oldIndex === undefined || newIndex === undefined) return
     item.remove()
-    from.insertBefore(item, from.children[oldIndex!] ?? null)
-    movePinned(oldIndex!, newIndex!)
+    from.insertBefore(item, from.children[oldIndex] ?? null)
+    if (!sortingOff.value) movePinned(oldIndex, newIndex)
   }
 })
 
@@ -113,10 +113,8 @@ watch([sortingOff, pinnedList], ([off]) => sortable.option('disabled', off), { f
 function onPinnedKey(event: KeyboardEvent, id: string) {
   if (sortingOff.value || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
   event.preventDefault()
-  const ids = pinnedItems.value.map(item => item.id)
-  const next = movePin(ids, id, event.key === 'ArrowUp' ? -1 : 1)
-  if (next.join() === ids.join()) return
-  void reorderPins(next)
+  const from = pinnedItems.value.findIndex(item => item.id === id)
+  if (!movePinned(from, from + (event.key === 'ArrowUp' ? -1 : 1))) return
   // Moving a focused node can drop its focus; keep the keyboard on the row.
   void nextTick(() => pinnedList.value?.querySelector<HTMLElement>(`[data-pin-id="${CSS.escape(id)}"] > button`)?.focus())
 }

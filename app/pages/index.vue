@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { randomId } from '~~/shared/ids'
 import { parseSlashCommand } from '~~/shared/composer-triggers'
+import { handoffDraft } from '~~/shared/start-handoff'
 import { useComposerCommands } from '~/composables/useComposerCommands'
 import { ensureGateway, gatewayRequest } from '~/composables/useGatewayConnection'
 import { useReadOnly } from '~/composables/useReadOnly'
@@ -8,11 +9,16 @@ import { useReadOnly } from '~/composables/useReadOnly'
 const input = ref('')
 const composer = ref<{ setCaret: (position: number) => void } | null>(null)
 const pending = useStartDraft()
-const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, take: takeAttachments } = useChatAttachments()
+const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, take: takeAttachments, adopt: adoptAttachments, clear: clearAttachments } = useChatAttachments()
+const router = useRouter()
 const creating = ref(false)
 const readonly = useReadOnly()
 const error = ref('')
 let requestId: string | undefined
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
 
 // No session exists yet: completions run session-less, and the chat page runs the
 // submitted line (prompt or slash command) once its session is attached.
@@ -52,11 +58,20 @@ async function submit() {
       source: 'gui', close_on_disconnect: false, idempotency_key: requestId
     })
     if (!result.stored_session_id) throw new Error('Gateway returned no stored session id')
-    pending.value = { id: result.stored_session_id, text, attachments: takeAttachments() }
     await refreshNuxtData('sessions')
-    await navigateTo(`/chat/${result.stored_session_id}`)
+    if (disposed) return
+    const id = result.stored_session_id
+    const path = `/chat/${id}`
+    const entered = await handoffDraft(pending, { id, text, attachments: takeAttachments() }, async () => {
+      await navigateTo(path)
+      return router.currentRoute.value.path === path
+    }, (draft) => {
+      adoptAttachments(draft.attachments)
+      if (disposed) clearAttachments()
+    })
+    if (!entered) throw new Error('Could not open the new conversation')
   } catch {
-    error.value = 'Could not create a gateway session. Your draft is unchanged; try again.'
+    error.value = 'Could not open a new chat. Your draft is unchanged; try again.'
   } finally { creating.value = false }
 }
 </script>

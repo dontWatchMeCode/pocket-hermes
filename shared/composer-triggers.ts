@@ -20,6 +20,10 @@ export interface ParsedSlashCommand {
   raw: string
 }
 
+export function isLocalChatCommand(name: string | undefined) {
+  return name === 'stop' || name === 'new' || name === 'clear' || name === 'reset'
+}
+
 /** The one rule for "this prompt is a slash command": `/` at column 0. */
 export function parseSlashCommand(text: string): ParsedSlashCommand | null {
   // A trailing newline from Shift+Enter must not turn a command into prose.

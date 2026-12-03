@@ -20,13 +20,14 @@ export function replayPins(confirmed: readonly string[], pending: readonly PinCh
   }, [...confirmed])
 }
 
-/** One step up or down for keyboard reordering; the list is unchanged at either end. */
-export function movePin(list: readonly string[], id: string, step: -1 | 1): string[] {
-  const from = list.indexOf(id)
-  const to = from + step
-  if (from < 0 || to < 0 || to >= list.length) return [...list]
-  const next = [...list]
-  next.splice(from, 1)
-  next.splice(to, 0, id)
-  return next
+/** Reorder the rendered rows without changing the slots of pins outside the sidebar window. */
+export function moveVisiblePin(all: readonly string[], visible: string[], from: number, to: number): string[] | null {
+  const id = visible[from]
+  if (!id || from === to || to < 0 || to >= visible.length) return null
+  const slots = new Set(visible)
+  const reordered = [...visible]
+  reordered.splice(from, 1)
+  reordered.splice(to, 0, id)
+  let index = 0
+  return all.map(pin => slots.has(pin) ? reordered[index++]! : pin)
 }

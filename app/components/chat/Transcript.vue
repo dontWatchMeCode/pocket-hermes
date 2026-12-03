@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isSteerRow } from '~~/shared/gateway-transcript'
 import { isPartStreaming } from '@nuxt/ui/utils/ai'
 import { activitySummary, rowEntrances, transcriptRows, type DisplayMessage, type TranscriptRow } from '~~/shared/chat-presentation'
 import { HistoryEdge } from '~~/shared/history-edge'
@@ -332,7 +333,7 @@ onBeforeUnmount(() => {
           class="flex min-w-0"
           :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
         >
-          <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" :steer="row.id.startsWith('steer-')" />
+          <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" :steer="isSteerRow(row)" />
           <div v-else class="chat-bubble">
             <Suspense @resolve="settled(); markdownReady()">
               <ChatComark

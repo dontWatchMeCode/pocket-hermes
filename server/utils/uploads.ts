@@ -19,18 +19,20 @@ async function uploadRoot(): Promise<string> {
   if (managedRoot) return managedRoot
   // A dashboard that is down must not be re-dialled on every attach frame.
   if (Date.now() < rootRetryAt) throw createError({ statusCode: 502, statusMessage: 'Upload target is unavailable' })
-  const response = await dashboard().request('/api/files')
-  if (!response.ok) {
+  try {
+    const response = await dashboard().request('/api/files')
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error('Could not find the upload root')
+    }
+    const data = await response.json() as { root?: unknown }
+    if (typeof data.root !== 'string' || !data.root.startsWith('/')) throw new Error('Invalid upload root')
+    managedRoot = data.root
+    return managedRoot
+  } catch {
     rootRetryAt = Date.now() + 5_000
     throw createError({ statusCode: 502, statusMessage: 'Upload target is unavailable' })
   }
-  const data = await response.json() as { root?: unknown }
-  if (typeof data.root !== 'string' || !data.root.startsWith('/')) {
-    rootRetryAt = Date.now() + 5_000
-    throw createError({ statusCode: 502, statusMessage: 'Upload target is unavailable' })
-  }
-  managedRoot = data.root
-  return managedRoot
 }
 
 interface StagedEntry {

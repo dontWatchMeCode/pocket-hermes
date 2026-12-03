@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { movePin, reorderPins, replayPins } from '../shared/pins.ts'
+import { moveVisiblePin, reorderPins, replayPins } from '../shared/pins.ts'
+import { MAX_PIN_BODY_BYTES } from '../server/utils/body.ts'
+import { MAX_PINS, MAX_SESSION_ID_LENGTH } from '../server/utils/session-id.ts'
 
 test('pending clicks replay over the confirmed list in order', () => {
   assert.deepEqual(replayPins(['a'], [{ id: 'b', pin: true }, { id: 'a', pin: false }]), ['b'])
@@ -26,8 +28,18 @@ test('reorders replay with clicks, in order', () => {
 })
 
 test('keyboard moves stop at either end', () => {
-  assert.deepEqual(movePin(['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c'])
-  assert.deepEqual(movePin(['a', 'b', 'c'], 'c', 1), ['a', 'b', 'c'])
-  assert.deepEqual(movePin(['a', 'b', 'c'], 'a', -1), ['a', 'b', 'c'])
-  assert.deepEqual(movePin(['a'], 'z', 1), ['a'])
+  const ids = ['a', 'b', 'c']
+  assert.deepEqual(moveVisiblePin(ids, ids, 1, 0), ['b', 'a', 'c'])
+  assert.equal(moveVisiblePin(ids, ids, 2, 3), null)
+  assert.equal(moveVisiblePin(ids, ids, 0, -1), null)
+  assert.equal(moveVisiblePin(ids, ids, -1, 0), null)
+})
+
+test('moving rendered pins does not demote pins missing from the sidebar', () => {
+  assert.deepEqual(moveVisiblePin(['hidden-first', 'a', 'hidden', 'b'], ['a', 'b'], 0, 1), ['hidden-first', 'b', 'hidden', 'a'])
+})
+
+test('a full order fits at the maximum ID length', () => {
+  const order = Array.from({ length: MAX_PINS }, (_, i) => String(i).padStart(MAX_SESSION_ID_LENGTH, 'a'))
+  assert.ok(Buffer.byteLength(JSON.stringify({ order })) <= MAX_PIN_BODY_BYTES)
 })

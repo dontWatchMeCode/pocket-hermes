@@ -43,7 +43,7 @@ export function useChatStyles() {
   })
 
   function styleOf(id: string) {
-    const style = styles.value[id] ?? DEFAULT_CHAT_STYLE
+    const style = Object.hasOwn(styles.value, id) ? styles.value[id]! : DEFAULT_CHAT_STYLE
     return { ...style, classes: CHAT_COLORS[style.color] }
   }
 

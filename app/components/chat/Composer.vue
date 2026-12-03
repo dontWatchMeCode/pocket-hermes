@@ -2,7 +2,7 @@
 import type { ComposerAttachment } from '~/composables/useChatAttachments'
 import type { SuggestionRow } from '~/composables/useComposerCommands'
 import { formatBytes, MAX_ATTACHMENTS } from '~~/shared/attachments'
-import { parseSlashCommand } from '~~/shared/composer-triggers'
+import { isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
 
 const modelValue = defineModel<string>({ default: '' })
 const props = defineProps<{
@@ -11,6 +11,7 @@ const props = defineProps<{
   disabled?: boolean
   /** Sending (including staging attachments) disables the controls without looking stopped. */
   sending?: boolean
+  steeringPending?: boolean
   attachments?: ComposerAttachment[]
   canAttach?: boolean
   suggestions?: SuggestionRow[]
@@ -44,10 +45,12 @@ watch(() => chips.value.map(item => item.id), (ids) => {
 })
 const locked = computed(() => !!props.disabled || !!props.sending)
 const canAddFiles = computed(() => !!props.canAttach && !locked.value)
-const commandLine = computed(() => !!parseSlashCommand(modelValue.value))
+const command = computed(() => parseSlashCommand(modelValue.value))
+const commandLine = computed(() => !!command.value)
+const awaitingSteer = computed(() => props.steeringPending && !isLocalChatCommand(command.value?.name))
 // Mid-turn, typed words steer the reply; files wait for the turn to end.
 const steering = computed(() => busy.value && !commandLine.value && !!modelValue.value.trim() && !chips.value.length)
-const canSend = computed(() => !locked.value
+const canSend = computed(() => !locked.value && !awaitingSteer.value
   && (commandLine.value || steering.value || !busy.value)
   && (!!modelValue.value.trim() || chips.value.length > 0))
 const suggestionRows = computed(() => props.suggestions ?? [])
@@ -333,20 +336,19 @@ onBeforeUnmount(() => {
           class="relative size-8 justify-center rounded-full tap-target"
           @click="emit('stop')"
         />
-        <!-- Mid-turn, a slash command or a steer can still go: Send joins Stop instead of replacing it. -->
         <UButton
-          v-if="!busy || commandLine || steering"
+          v-if="!busy || commandLine || steering || steeringPending"
           type="submit"
-          :icon="sending ? undefined : 'i-lucide-arrow-up'"
+          :icon="sending || awaitingSteer ? undefined : 'i-lucide-arrow-up'"
           color="neutral"
           size="sm"
           square
-          :aria-label="steering ? 'Steer' : 'Send'"
+          :aria-label="awaitingSteer ? 'Waiting for steer confirmation' : steering ? 'Steer' : 'Send'"
           :title="steering ? 'Steer the reply' : undefined"
           class="relative size-8 justify-center rounded-full tap-target bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :disabled="!canSend"
         >
-          <LoadingIndicator v-if="sending" class="size-4" />
+          <LoadingIndicator v-if="sending || awaitingSteer" class="size-4" />
         </UButton>
       </div>
     </div>

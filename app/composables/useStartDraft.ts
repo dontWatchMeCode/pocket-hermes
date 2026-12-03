@@ -1,15 +1,12 @@
 import type { ComposerAttachment } from './useChatAttachments'
 
 export interface StartDraft {
-  /** The session the start page just created; null when nothing is waiting. */
-  id: string | null
+  id: string
   text: string
   attachments: ComposerAttachment[]
 }
 
-export const emptyStartDraft = (): StartDraft => ({ id: null, text: '', attachments: [] })
-
-/** What the start page typed and picked, sent by the chat page once its session is ready. */
+/** Client-only handoff: the selected File objects never enter the SSR payload. */
 export function useStartDraft() {
-  return useState<StartDraft>('pendingPrompt', emptyStartDraft)
+  return useState<StartDraft | null>('pendingPrompt', () => null)
 }

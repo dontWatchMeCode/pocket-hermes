@@ -10,8 +10,8 @@ export default defineEventHandler(async (event) => {
     // The dashboard enforces resolved media roots, symlink safety and its file-size cap.
     // Images the user attached sit in this app's staging dir, outside those roots: only
     // that dir is read through the file manager.
-    const staged = await isStagedUpload(path)
     const image = await withMediaRead(async () => {
+      const staged = await isStagedUpload(path)
       const response = await dashboard().request(`${staged ? '/api/files/download' : '/api/media'}?path=${encodeURIComponent(path)}`)
       if (!response.ok) {
         await response.body?.cancel()

@@ -38,3 +38,11 @@ test('a corrupt file reads as empty and is moved aside', async () => {
   assert.deepEqual(await readChatStyles(), {})
   assert.equal(await readFile(`${file}.corrupt`, 'utf8'), '{ nope')
 })
+
+test('prototype-named chats have ordinary stored styles', async () => {
+  const style = { icon: 'i-lucide-star', color: 'amber' } as const
+  await setChatStyle('__proto__', style)
+  const styles = await readChatStyles()
+  assert.ok(Object.hasOwn(styles, '__proto__'))
+  assert.deepEqual(styles.__proto__, style)
+})

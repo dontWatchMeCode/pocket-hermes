@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
-import { isBuiltinDispatchRefusal, parseSlashCommand } from '~~/shared/composer-triggers'
+import { isBuiltinDispatchRefusal, isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { conversationMessages } from '~~/shared/chat-presentation'
@@ -39,7 +39,7 @@ async function dropAttachment(id: string) {
   removeAttachment(id)
 }
 const transcript = useTemplateRef<{ toBottom: () => Promise<void> }>('transcript')
-const { messages, status, error, historyPending, historyError, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, steer, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, steering, steerNotices, addSteerNotice, dismissSteerNotice, steer, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 
 const {
   open: suggestionsOpen,
@@ -286,7 +286,7 @@ const hasContent = computed(() =>
 
 // One loading state on first open: history fetch and gateway attach run together and both
 // end in the same spinner, instead of stacking two status lines above the composer.
-const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || (!ready.value && !recovering.value) || pending.value.id === id))
+const initialising = computed(() => !mock.value && !hasContent.value && (historyPending.value || (!ready.value && !recovering.value) || pending.value?.id === id))
 
 const showTranscript = computed(() => hasContent.value || (!mock.value && nextOffset.value !== null))
 // The transcript paints invisibly until its Markdown settles; keep the loading state over it
@@ -447,8 +447,9 @@ function submit() {
   if (readonly.value && !mock.value) return
   if (!mock.value && !ready.value) return
   const command = mock.value ? null : parseSlashCommand(input.value)
+  if (steering.value && !isLocalChatCommand(command?.name)) return
   if (command) {
-    if (commandRunning.value && !['stop', 'new', 'clear', 'reset'].includes(command.name)) return
+    if (commandRunning.value && !isLocalChatCommand(command.name)) return
     toBottom()
     input.value = ''
     closeSuggestions()
@@ -461,7 +462,9 @@ function submit() {
   // Mid-turn, words steer the reply instead of waiting for it (files wait: a steer is text only).
   if (!mock.value && busy.value && !attachments.value.length) {
     void steer(text).then((steered) => {
-      if (!steered && !input.value) input.value = text
+      if (steered) return
+      if (!input.value) input.value = text
+      else addSteerNotice('Steer not sent. Your current draft was kept.', text)
     })
     return
   }
@@ -488,8 +491,8 @@ function submit() {
 // included), but only once the resume snapshot is applied: `attached` alone is too early.
 watch(ready, (value) => {
   const draft = pending.value
-  if (!value || mock.value || draft.id !== id || (!draft.text && !draft.attachments.length)) return
-  pending.value = emptyStartDraft()
+  if (!value || mock.value || draft?.id !== id) return
+  pending.value = null
   input.value = draft.text
   adoptAttachments(draft.attachments)
   submit()
@@ -636,6 +639,17 @@ onBeforeUnmount(() => {
           Dismiss received reply
         </button>
       </details>
+      <div v-for="notice in mock ? [] : steerNotices" :key="notice.id" class="mb-2 rounded-xl border border-amber-500/30 p-3 text-sm">
+        <p class="text-amber-400" role="status">
+          {{ notice.message }}
+        </p>
+        <p class="mt-1 whitespace-pre-wrap break-words">
+          {{ notice.text }}
+        </p>
+        <button type="button" class="mt-1 min-h-10 underline" @click="dismissSteerNotice(notice.id)">
+          Dismiss steer notice
+        </button>
+      </div>
       <p v-if="!mock && error && !stale && !historyError" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ error.message }}
       </p>
@@ -730,6 +744,7 @@ onBeforeUnmount(() => {
       :status="viewStatus"
       :disabled="(readonly && !mock) || (mock ? mockDisconnected : (!attached || (!ready && !recovering)))"
       :sending="!mock && sending"
+      :steering-pending="!mock && steering"
       :attachments="attachments"
       :can-attach="!readonly || mock"
       :suggestions="suggestions"

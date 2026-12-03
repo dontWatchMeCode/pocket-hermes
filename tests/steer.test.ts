@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ChatMessage } from '../shared/chat.ts'
 import { gatewayRequest } from '../server/utils/gateway-policy.ts'
-import { applyGatewayEvent, dropSteer, steerTurn, transcriptState, type TranscriptState } from '../shared/gateway-transcript.ts'
+import { applyGatewayEvent, steerTurn, transcriptState, type TranscriptState } from '../shared/gateway-transcript.ts'
 
 const prompt: ChatMessage = { id: '10', role: 'user', parts: [{ type: 'text', text: 'Fix the build' }] }
 const shape = (state: TranscriptState) => state.messages.map(message => [message.role, message.parts.map(part =>
@@ -36,12 +36,6 @@ test('a turn ending right after a steer does not repeat its final text', () => {
   state = steerTurn(state, 'k', 'also docs')
   state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Done.' } })
   assert.deepEqual(shape(state), [['user', ['text:Fix the build']], ['assistant', ['text:Done.']], ['user', ['text:also docs']]])
-})
-
-test('a refused steer is taken back', () => {
-  const before = midTurn()
-  const state = dropSteer(steerTurn(before, 'k', 'nope'), 'k')
-  assert.deepEqual(shape(state), shape(before))
 })
 
 test('the proxy forwards a steer with text only', () => {

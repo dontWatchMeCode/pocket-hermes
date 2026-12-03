@@ -5,13 +5,13 @@ import { SESSION_ID } from './session-id.ts'
 export type ChatStyles = Record<string, ChatStyle>
 
 function clean(value: unknown): ChatStyles {
-  const styles: ChatStyles = {}
-  if (!value || typeof value !== 'object') return styles
+  const styles = new Map<string, ChatStyle>()
+  if (!value || typeof value !== 'object') return {}
   for (const [id, entry] of Object.entries(value).slice(-MAX_CHAT_STYLES)) {
     const style = chatStyle(entry)
-    if (style && SESSION_ID.test(id)) styles[id] = style
+    if (style && SESSION_ID.test(id)) styles.set(id, style)
   }
-  return styles
+  return Object.fromEntries(styles)
 }
 
 const store = jsonFile<{ styles: ChatStyles }>({

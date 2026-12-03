@@ -205,7 +205,7 @@ export function closeOpenParts(state: TranscriptState, toolState: 'interrupted' 
 
 const STEER_PREFIX = 'steer-'
 
-export function isSteerRow(message: ChatMessage) {
+export function isSteerRow(message: Pick<ChatMessage, 'role' | 'id'>) {
   return message.role === 'user' && message.id.startsWith(STEER_PREFIX)
 }
 
@@ -232,11 +232,6 @@ function streamedBeforeSteer(state: TranscriptState, text: string) {
   if (last === state.messages.length - 1 || message?.role !== 'assistant') return false
   const part = message.parts.findLast(part => part.type === 'text')
   return part?.type === 'text' && part.text === text
-}
-
-/** Take back a steer the gateway refused. */
-export function dropSteer(state: TranscriptState, key: string): TranscriptState {
-  return { ...state, messages: state.messages.filter(message => message.id !== `${STEER_PREFIX}${key}`) }
 }
 
 /**

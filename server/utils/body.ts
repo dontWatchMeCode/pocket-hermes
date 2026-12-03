@@ -1,9 +1,10 @@
+import { MAX_PINS, MAX_SESSION_ID_LENGTH } from './session-id.ts'
+
 /** One place for body caps: the guard refuses early, each reader enforces its own. */
 export const MAX_BODY_BYTES = 64_000
 export const MAX_LOG_BODY_BYTES = 64_000
 export const MAX_CHAT_STYLE_BODY_BYTES = 2_000
-// A reorder names every pin: 500 ids of up to ~70 characters in practice.
-export const MAX_PIN_BODY_BYTES = 48_000
+export const MAX_PIN_BODY_BYTES = MAX_PINS * (MAX_SESSION_ID_LENGTH + 3) + 32
 
 /** Read a JSON body with a hard byte cap: `readBody` buffers whatever arrives. */
 export async function readJsonLimited<T = unknown>(event: Parameters<typeof readBody>[0], maxBytes: number): Promise<T> {
