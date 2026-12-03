@@ -102,4 +102,12 @@ test('every off-origin link opens in a new tab; in-app, mailto and relative ones
   assert.match(await parse('<a href="http://example.com">x</a>'), /"target":"_blank"/)
   assert.match(await parse('<a href="//evil.example">x</a>'), /"target":"_blank"/)
   assert.doesNotMatch(await parse('<a href="javascript:alert(1)">x</a>'), /"target"/)
+  // A bound href renders its JSON value, so it is judged as that plain href.
+  const bound = await parse('<a :href=\'"https://evil.example"\'>x</a>')
+  assert.match(bound, /"href":"https:\/\/evil\.example","target":"_blank"/)
+  assert.doesNotMatch(bound, /":href"/)
+  // Unwrapping happens after the URL policy: a bound script URL must still be gone.
+  for (const html of ['<a :href=\'"javascript:alert(1)"\'>x</a>', '<a v-bind:href=\'"javascript:alert(1)"\'>x</a>']) {
+    assert.doesNotMatch(await parse(html), /javascript/i)
+  }
 })

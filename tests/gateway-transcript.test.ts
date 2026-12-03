@@ -155,3 +155,14 @@ test('without a steer the whole segment lands in its one bubble', () => {
   state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Part one. Part two.' } })
   assert.deepEqual(texts(state), ['Go', 'Part one. Part two.'])
 })
+
+test('a remainder that does not continue the text below a steer is still written, never dropped', () => {
+  let state = applyGatewayEvent(transcriptState([{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Go' }] }]), { type: 'message.delta', session_id: 's', payload: { text: 'Part one.' } })
+  state = steerTurn(state, 'k', 'also docs')
+  state = applyGatewayEvent(state, { type: 'message.delta', session_id: 's', payload: { text: 'Checking.' } })
+  state = applyGatewayEvent(state, { type: 'message.interim', session_id: 's', payload: { text: 'Checking.', already_streamed: true } })
+  state = applyGatewayEvent(state, { type: 'message.delta', session_id: 's', payload: { text: 'Done.' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', session_id: 's', payload: { text: 'Part one. Done. And filed.' } })
+  const shown = state.messages.flatMap(message => message.parts.flatMap(part => part.type === 'text' ? [part.text] : [])).join(' ')
+  assert.match(shown, /And filed\./)
+})

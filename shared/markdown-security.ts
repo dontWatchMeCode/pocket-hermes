@@ -84,7 +84,17 @@ function absoluteHref(href: string): string {
  * keep their normal behaviour.
  */
 function externalLink(tag: string, props: Props) {
-  if (tag !== 'a' || typeof props.href !== 'string') return
+  if (tag !== 'a') return
+  // A bound `:href` renders its JSON value; judge it as the plain href it becomes.
+  for (const key of [':href', 'v-bind:href']) {
+    if (typeof props[key] !== 'string') continue
+    try {
+      const value: unknown = JSON.parse(props[key] as string)
+      if (typeof value === 'string') props.href = value
+    } catch { /* not JSON: the security pass already judged it as written */ }
+    props[key] = undefined
+  }
+  if (typeof props.href !== 'string') return
   let url: URL
   try {
     url = new URL(absoluteHref(props.href), APP_ORIGIN)

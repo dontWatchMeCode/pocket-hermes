@@ -142,15 +142,16 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     // steer: only the part the steer split off is new below it.
     const split = steeredPart(next, target)
     const rest = split && segmentRest(split.text, value)
-    if (rest !== undefined) {
-      const extra = oneLine(rest)
-      const shown = textOf(target)
-      // Nothing remains, or the split segment already reads as its final below the steer.
-      if (!extra || extra === shown || (shown && !extra.startsWith(shown))) return
-      if (shown) {
+    const extra = rest === undefined ? undefined : oneLine(rest)
+    const below = textOf(target)
+    // Nothing remains, or the split segment already reads as its final below the steer.
+    if (extra !== undefined && (!extra || extra === below)) return
+    // A remainder that does not continue what is shown below falls through: text is never dropped.
+    if (rest !== undefined && extra !== undefined && (!below || extra.startsWith(below))) {
+      if (below) {
         const tail = textParts(target).at(-1)
-        if (tail && target.parts.at(-1) === tail) withText(target, tail, tail.text + extra.slice(shown.length))
-        else write(target, [...target.parts, { type: 'text', text: extra.slice(shown.length), state: 'done' }])
+        if (tail && target.parts.at(-1) === tail) withText(target, tail, tail.text + extra.slice(below.length))
+        else write(target, [...target.parts, { type: 'text', text: extra.slice(below.length), state: 'done' }])
         return
       }
       write(target, [...target.parts, { type: 'text', text: rest, state: 'done' }])

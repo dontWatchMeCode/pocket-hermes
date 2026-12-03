@@ -247,8 +247,8 @@ newer recovery races are harness-tested only):
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
   one more run if that attach went stale or failed, so a chat cannot wedge on a stale attach
   and a cold connect resumes once. Releasing the runtime (disconnect, reclaim, stop) also drops
-  the Stop and lost-turn deadlines, which are generation-guarded, so neither can settle a resumed
-  turn. A refused
+  the Stop and lost-turn deadlines (Stop's is generation-guarded; the lost-turn one is cancelled
+  by release and by any turn frame), so neither can settle a resumed turn. A refused
   send puts the text back in the composer with the picked files; a definitive JSON-RPC refusal
   drops the optimistic row instead of claiming the turn is unconfirmed. The pending prompt is
   `{ id, text, attachments }` and is consumed only by its own chat.

@@ -44,8 +44,8 @@ export default defineEventHandler(async (event) => {
           if (!response.ok) return null
           const data = await response.json() as { path?: unknown }
           if (!Array.isArray(data.path)) return null
-          // Each entry becomes a detail read, so anything that cannot name a chat is dropped.
-          return data.path.filter(isSessionId)
+          // `sidebarSessions` drops entries that cannot name a chat before any read.
+          return data.path
         }
       }
     })
