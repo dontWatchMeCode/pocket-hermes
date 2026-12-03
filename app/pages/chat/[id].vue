@@ -2,6 +2,7 @@
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
+import { delegateRunningLabel } from '~~/shared/session-badges'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
 import { conversationMessages } from '~~/shared/chat-presentation'
@@ -18,6 +19,7 @@ definePageMeta({
 
 const route = useRoute()
 const id = route.params.id as string
+const delegates = useSessionDelegates()
 const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
 const pending = useStartDraft()
@@ -543,7 +545,7 @@ onBeforeUnmount(() => {
         <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8 md:pt-(--chat-info-clear)">
           <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             {{ historyError.message }}
-            <button type="button" class="relative underline tap-target" @click="checkRecovery">
+            <button type="button" class="relative underline tap-target" @click="checkRecovery()">
               Retry
             </button>
           </div>
@@ -602,20 +604,24 @@ onBeforeUnmount(() => {
     <!-- One height budget below the transcript, which keeps at least a quarter of the screen:
          this band and the composer's lists shrink and scroll; the input row never does. -->
     <div class="chat-lane max-h-[calc(var(--app-height)*0.4)] overflow-y-auto overscroll-contain px-3 sm:px-6">
+      <p v-if="!mock && delegates[id]" class="flex items-center gap-2 pb-2 text-sm text-(--chat-muted)" role="status">
+        <UIcon name="i-lucide-users" class="size-4 shrink-0" />
+        {{ delegateRunningLabel(delegates[id]!) }}
+      </p>
       <div
-        v-if="!mock && recovering"
+        v-if="!mock && recovering && !reconnecting"
         class="pb-2 text-sm text-neutral-400"
         role="status"
         aria-live="polite"
       >
-        <p>Recovering current reply… Showing saved messages until it finishes.</p>
+        <p>Reply in progress. This chat will show the full reply when it’s saved.</p>
         <p v-if="recoveryActivity">
           {{ recoveryActivity }}
         </p>
         <p v-if="queued">
           A message is queued.
         </p>
-        <button type="button" class="min-h-10 underline" @click="checkRecovery">
+        <button type="button" class="min-h-10 underline" @click="checkRecovery()">
           Check again
         </button>
       </div>
@@ -655,7 +661,7 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="!mock && historyError && hasContent" class="pb-2 text-sm text-(--ui-error)" role="alert">
         {{ historyError.message }}
-        <button type="button" class="relative underline tap-target" @click="checkRecovery">
+        <button type="button" class="relative underline tap-target" @click="checkRecovery()">
           Retry saved history
         </button>
       </p>

@@ -86,7 +86,7 @@ const mounted: Array<() => void> = []
 const unmounted: Array<() => void> = []
 
 const stubs: Record<string, string> = {
-  './useActiveSessions': 'export function setSessionActivity() {}',
+  './useActiveSessions': 'export function setSessionActivity() {} export function trackSessionRuntime() {}',
   './useHistoryCache': 'export const cachedHistory = () => undefined; export const fetchHistory = () => globalThis.harnessHistory(); export const fetchHistoryPage = (_id, offset) => globalThis.harnessHistory(offset)'
 }
 Object.defineProperty(globalThis, 'harnessHistory', { value: (offset?: number | null) => harness.history(offset) })

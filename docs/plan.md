@@ -155,6 +155,10 @@ newer recovery races are harness-tested only):
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
   small prop filter that drops `as`, `style`, `srcset` and `poster`.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
+  Running delegates appear as a count above the composer and beside the sidebar title for
+  recently opened chats whose runtime Hermes still exposes to this connection. The sidebar
+  shows an unread dot when it observes a reply finish out of view. Opening the chat (or
+  returning to its visible tab) clears the dot; unread state lasts for the current page load.
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
   pin, and it moves to a "Pinned" section above the date groups in every browser.
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
@@ -226,7 +230,7 @@ newer recovery races are harness-tested only):
   the Stop deadline, which is generation-guarded, so it cannot settle a resumed turn. A refused
   send puts the text back in the composer with the picked files; a definitive JSON-RPC refusal
   drops the optimistic row instead of claiming the turn is unconfirmed. The pending prompt is
-  `{ id, text }` and is consumed only by its own chat.
+  `{ id, text, attachments }` and is consumed only by its own chat.
 - On reopen the transcript is saved history only. `session.resume` is sent with
   `omit_messages`; it names the runtime and reports `running`/`queued`, but its snapshot text is
   never inserted into the transcript and no stored row is synthesized or reconciled from it
@@ -237,11 +241,12 @@ newer recovery races are harness-tested only):
 - Recovery is explicit. If the resume reports `running`/`queued`, or any of the nine turn
   events (`message.start`/`delta`/`interim`/`complete`, `reasoning.delta`, `thinking.delta`,
   `reasoning.available`, `tool.start`/`complete`) arrives while the chat is not submitted or
-  streaming, the chat enters recovery: it publishes saved history plus a "Recovering current
-  reply…" line, with the current tool activity and a queued notice. It never adds a queued user
+  streaming, the chat displays saved history plus a "Reply in progress" line when connected,
+  with the current tool activity and a queued notice. It never adds a queued user
   row or snapshot output; `queued` is status only. A recovering or detached chat still takes the
-  full attach path (resume + REST), with no snapshot text merge. While recovering, a 5 s status
-  check re-runs resume + REST; a terminal seen while recovering starts a fresh check.
+  full attach path (resume + REST), with no snapshot text merge. While recovering, a 5 s check
+  probes `session.active_list`; a confirmed busy runtime leaves history alone. A terminal event,
+  an idle or missing runtime, a failed probe, or a manual check triggers resume + REST.
 - An idle history error uses a separate repair. `checkRecovery` on an attached, idle chat calls
   `fetchHistoryPage` directly: it does not reattach, set hydration, bump the attach/runtime
   generations, write the shared history cache or buffer events. It is single-flight and defers

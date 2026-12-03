@@ -459,6 +459,27 @@ test('recovery status checks discover a missed terminal without reconnecting the
   assert.deepEqual(chat.messages.value.map(message => message.id), ['1', '2'])
 })
 
+test('a still-running reply does not repeatedly reload saved history', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  gateway(() => ({ ...runtime, running: true }), {
+    'session.active_list': { sessions: [{ id: 'runtime', session_key: 'saved', status: 'working' }] }
+  })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(chat.recovering.value, true)
+  assert.equal(calls('session.resume').length, 1)
+  assert.equal(calls('session.active_list').length, 1)
+  gateway()
+  harness.history = async () => page([userRow('1', 'Go'), assistantRow('2', 'Finished')])
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(chat.recovering.value, false)
+  assert.equal(chat.messages.value.length, 2)
+})
+
 test('continuous completions bound immediate hydration work and leave saved history readable', async (t) => {
   gateway(() => ({ ...runtime, running: true }))
   harness.history = async () => {

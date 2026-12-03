@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
       :class="dragging ? 'border-(--ui-primary)' : 'border-(--ui-border)'"
     >
       <div
-        v-if="suggestionsOpen || suggestionsLoading"
+        v-if="suggestionsOpen"
         id="composer-suggestions"
         ref="suggestionList"
         class="max-h-[min(14rem,calc(var(--app-height)*0.25))] min-h-0 overflow-y-auto border-b border-(--ui-border) pb-1"
@@ -236,9 +236,6 @@ onBeforeUnmount(() => {
           <span class="shrink-0 text-[13px] font-medium">{{ row.label }}</span>
           <span class="min-w-0 flex-1 truncate text-[11px] text-(--chat-muted)">{{ row.meta }}</span>
         </button>
-        <p v-if="suggestionsLoading && !suggestionRows.length" class="px-2 py-1.5 text-[11px] text-(--chat-muted)">
-          Searching…
-        </p>
       </div>
 
       <!-- Chips stay above the text so the input never jumps when a file is added. -->
@@ -309,8 +306,8 @@ onBeforeUnmount(() => {
           aria-label="Message"
           :placeholder="placeholder ?? 'Message Hermes…'"
           aria-autocomplete="list"
-          :aria-expanded="suggestionsOpen || suggestionsLoading"
-          :aria-controls="suggestionsOpen || suggestionsLoading ? 'composer-suggestions' : undefined"
+          :aria-expanded="suggestionsOpen"
+          :aria-controls="suggestionsOpen ? 'composer-suggestions' : undefined"
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"

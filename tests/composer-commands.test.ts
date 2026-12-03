@@ -130,6 +130,27 @@ test('empty refresh results settle without reissuing the request', async (t) => 
   assert.equal(requests.length, 1)
 })
 
+test('typing slash arguments hides command-name rows until real argument suggestions arrive', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  requests.length = 0
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const commands = scope.run(() => useComposerCommands(() => 'session', () => true))!
+  commands.refresh('/test', 5)
+  t.mock.timers.tick(120)
+  requests[0]!.resolve({ items: [{ text: 'test' }] })
+  await Promise.resolve()
+  assert.equal(commands.open.value, true)
+  commands.refresh('/test  asd asd', 14)
+  assert.equal(commands.open.value, false)
+  assert.deepEqual(commands.rows.value, [])
+  t.mock.timers.tick(120)
+  requests[1]!.resolve({ items: [] })
+  await Promise.resolve()
+  commands.refresh('/test  asd asdf', 15)
+  assert.equal(commands.open.value, false)
+})
+
 test('responses for an older in-flight query cannot replace the latest rows', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   requests.length = 0

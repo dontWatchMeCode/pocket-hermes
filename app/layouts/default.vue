@@ -3,7 +3,7 @@ import { resumeGateway, suspendGateway } from '~/composables/useGatewayConnectio
 
 const { groups, error: sessionsError, pending: sessionsPending } = useSessions()
 const { loaded: pinsLoaded } = usePins()
-const { statuses } = useActiveSessions()
+const { statuses, unread } = useActiveSessions()
 const readonly = useReadOnly()
 const route = useRoute()
 const drawerOpen = ref(false)
@@ -70,6 +70,7 @@ watch(() => mock.value, (on) => {
         :groups="groups"
         :active-id="activeId"
         :live="statuses"
+        :unread="unread"
         :loading="sessionsPending"
         :error="sessionsError ? 'Sessions unavailable.' : ''"
         @new-chat="newChat"
@@ -93,6 +94,7 @@ watch(() => mock.value, (on) => {
           :groups="groups"
           :active-id="activeId"
           :live="statuses"
+          :unread="unread"
           :loading="sessionsPending"
           :error="sessionsError ? 'Sessions unavailable.' : ''"
           @new-chat="newChat"

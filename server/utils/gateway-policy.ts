@@ -25,6 +25,7 @@ export const gatewayMethods = {
   // Mid-turn text the model reads after its running tool; the turn is not interrupted.
   'session.steer': z.object({ ...ref, text: z.string().trim().min(1).max(100_000) }).strict(),
   'session.active_list': z.object({}).strict(),
+  'subagent.list': z.object(ref).strict(),
   'session.events.since': z.object({ ...ref, last_seen: z.number().int().nonnegative(), replay_epoch: z.string().max(200).optional() }).strict(),
   // The deployed 0.22.5 gateway rejects newer fields (submission_id, clarify_batch)
   // as extra input, so the proxy sends the shape that version accepts.

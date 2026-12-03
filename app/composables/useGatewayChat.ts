@@ -1,4 +1,4 @@
-import type { SessionResumeResult, AttachedImageResult, FileAttachResult, ImageDetachResult } from '~~/third_party/hermes/gateway-contract.generated'
+import type { SessionActiveListResult, SessionResumeResult, AttachedImageResult, FileAttachResult, ImageDetachResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isUndeliveredCorrectionRefusal, JsonRpcGatewayError, type ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentRequest, IMAGE_ONLY_PROMPT, MAX_ATTACHMENT_DATA_URL, promptWithAttachments, userRowText } from '~~/shared/attachments'
@@ -6,11 +6,12 @@ import { afterAnswer } from '~~/shared/clarify'
 import { applyGatewayEvent, closeOpenParts, isTurnActivity, steerTurn, transcriptState } from '~~/shared/gateway-transcript'
 import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
+import { isSessionWorking } from '~~/shared/session-badges'
 import { latestStoredId, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
 import { cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
 import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory, fetchHistoryPage } from './useHistoryCache'
-import { setSessionActivity } from './useActiveSessions'
+import { setSessionActivity, trackSessionRuntime } from './useActiveSessions'
 
 /** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
 class AttachmentRefusedError extends Error {}
@@ -153,13 +154,31 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     // Completion can be lost without a socket close. Recheck status, never assume idle.
     recoveryTimer = setTimeout(() => {
       recoveryTimer = undefined
-      void checkRecovery()
+      void checkRecovery(true)
     }, 5_000)
   }
 
-  async function checkRecovery() {
+  async function checkRecovery(probe = false) {
     if (!started || disposed) return
-    if (!attached.value || recovering.value) return attach()
+    if (!attached.value) return attach()
+    if (recovering.value) {
+      if (probe && runtimeId) {
+        const generation = attachGeneration
+        let working = false
+        try {
+          const result = await gatewayRequest<SessionActiveListResult>('session.active_list', {}, 4_000)
+          working = isSessionWorking(result.sessions?.find(session => session.id === runtimeId && session.session_key === id)?.status)
+        } catch {
+          // A failed probe cannot establish whether a reply is still active.
+        }
+        if (generation !== attachGeneration || !started || disposed || !recovering.value) return
+        if (working) {
+          scheduleRecovery()
+          return
+        }
+      }
+      return attach()
+    }
     // History repair must not retire an optimistic prompt, attachment staging or live
     // local stream. The next check can run after that work settles.
     if (sending.value || ['submitted', 'streaming'].includes(status.value) || loadingOlder.value) {
@@ -263,6 +282,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         runtimeId = snapshot.session_id
         replayId = runtimeId
         runtimeSession.value = runtimeId
+        trackSessionRuntime(id, runtimeId)
         const { own, foreign } = claimRequests(withRequests(controls.value, held), id, runtimeId)
         held = []
         for (const request of foreign) request.decline?.('This app is showing another conversation')

@@ -60,7 +60,8 @@ export function useComposerCommands(sessionId: () => string | undefined, enabled
       && (open.value || loading.value)) return
     // Keep this token's last results mounted until the replacement arrives.
     // They are display-only while loading; accepting them would splice a stale query.
-    if (trigger.value?.kind !== next.kind || trigger.value.start !== next.start) {
+    const slashScope = (trigger: typeof next) => trigger.kind === 'slash' ? trigger.query.match(/^\S+[ \t]/)?.[0]?.trimEnd() : undefined
+    if (trigger.value?.kind !== next.kind || trigger.value.start !== next.start || slashScope(trigger.value) !== slashScope(next)) {
       rows.value = []
       index.value = 0
       open.value = false

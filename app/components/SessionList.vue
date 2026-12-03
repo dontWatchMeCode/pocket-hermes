@@ -3,11 +3,12 @@ import type { SortableEvent } from 'sortablejs'
 import { useSortable } from '@vueuse/integrations/useSortable'
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
 import { moveVisiblePin } from '~~/shared/pins'
+import { delegateRunningLabel } from '~~/shared/session-badges'
 import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
 import { useReadOnly } from '~/composables/useReadOnly'
 
-const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, error?: string, loading?: boolean }>()
+const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, unread: ReadonlySet<string>, error?: string, loading?: boolean }>()
 const emit = defineEmits<{ newChat: [], select: [id: string] }>()
 
 const query = ref('')
@@ -15,6 +16,7 @@ const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const { pinned, toggle: togglePin, reorder: reorderPins } = usePins()
 const { styleOf } = useChatStyles()
+const delegates = useSessionDelegates()
 const styling = ref<{ id: string, title: string } | null>(null)
 const readonly = useReadOnly()
 const mock = computed(() => useRoute().query.mock === '1')
@@ -216,7 +218,7 @@ function stateLabel(state: string) {
           <button
             type="button"
             :aria-keyshortcuts="section.pinned && !sortingOff ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
-            class="flex min-h-12 w-full items-center rounded-2xl py-2 pl-13.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
+            class="flex min-h-12 w-full items-center gap-1.5 rounded-2xl py-2 pl-13.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
             :class="session.id === activeId ? 'bg-white/8' : 'hover:bg-white/5'"
             :aria-current="session.id === activeId ? 'page' : undefined"
             @keydown="section.pinned && onPinnedKey($event, session.id)"
@@ -224,7 +226,19 @@ function stateLabel(state: string) {
             @focus="prefetch(session.id)"
             @click="emit('select', session.id)"
           >
-            <span class="truncate">{{ session.title }}</span>
+            <span class="min-w-0 flex-1 truncate">{{ session.title }}</span>
+            <span v-if="unread.has(session.id)" class="size-1.5 shrink-0 rounded-full bg-(--ui-primary)" title="Unread reply">
+              <span class="sr-only">Unread reply</span>
+            </span>
+            <span
+              v-if="!mock && delegates[session.id]"
+              class="flex shrink-0 items-center gap-1 rounded-full bg-white/8 px-1.5 text-xs text-(--chat-muted)"
+              :title="delegateRunningLabel(delegates[session.id]!)"
+            >
+              <UIcon name="i-lucide-users" class="size-3" />
+              <span aria-hidden="true">{{ delegates[session.id] }}</span>
+              <span class="sr-only">{{ delegateRunningLabel(delegates[session.id]!) }}</span>
+            </span>
           </button>
           <!-- Beside the row button, not inside it: a button cannot hold another. -->
           <button
