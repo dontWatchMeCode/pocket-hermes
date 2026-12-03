@@ -52,7 +52,8 @@ function attributeName(key: string): string {
 function dropProps(_tag: string, props: Props) {
   for (const key of Object.keys(props)) {
     const name = attributeName(key)
-    if (DROPPED_PROPS.has(name) || name.startsWith('on')) props[key] = undefined
+    // Deleted, not set to undefined: the renderer would still apply an undefined binding key.
+    if (DROPPED_PROPS.has(name) || name.startsWith('on')) Reflect.deleteProperty(props, key)
   }
 }
 
@@ -85,14 +86,21 @@ function absoluteHref(href: string): string {
  */
 function externalLink(tag: string, props: Props) {
   if (tag !== 'a') return
-  // A bound `:href` renders its JSON value; judge it as the plain href it becomes.
-  for (const key of [':href', 'v-bind:href']) {
-    if (typeof props[key] !== 'string') continue
+  // Component syntax keeps attribute case (`HREF`), and a bound `:href` renders its JSON
+  // value: fold every spelling into one plain `href` so it is judged as what it becomes.
+  for (const key of Object.keys(props)) {
+    if (attributeName(key) !== 'href' || key === 'href') continue
+    const raw = props[key]
+    Reflect.deleteProperty(props, key)
+    if (typeof raw !== 'string') continue
+    if (!/^(:|v-bind:)/i.test(key)) {
+      props.href = raw
+      continue
+    }
     try {
-      const value: unknown = JSON.parse(props[key] as string)
+      const value: unknown = JSON.parse(raw)
       if (typeof value === 'string') props.href = value
-    } catch { /* not JSON: the security pass already judged it as written */ }
-    props[key] = undefined
+    } catch { /* not JSON: an expression the renderer cannot resolve to a URL */ }
   }
   if (typeof props.href !== 'string') return
   let url: URL

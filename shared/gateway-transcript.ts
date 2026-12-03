@@ -158,7 +158,8 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       return
     }
     const tail = target.parts.at(-1)
-    const part: TextPart = { type: 'text', text: value, state: 'done' }
+    // Past a steer only the remainder is new; the segment's head is already above the steer.
+    const part: TextPart = { type: 'text', text: rest ?? value, state: 'done' }
     const parts = !next.sealed && tail?.type === 'text' ? [...target.parts.slice(0, -1), part] : [...target.parts, part]
     write(target, parts)
   }

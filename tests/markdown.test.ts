@@ -106,6 +106,15 @@ test('every off-origin link opens in a new tab; in-app, mailto and relative ones
   const bound = await parse('<a :href=\'"https://evil.example"\'>x</a>')
   assert.match(bound, /"href":"https:\/\/evil\.example","target":"_blank"/)
   assert.doesNotMatch(bound, /":href"/)
+  // Component syntax keeps attribute case; any spelling of href is the same link.
+  for (const mdc of ['::a{HREF="https://evil.example"}\nx\n::', '::a{:HREF=\'"https://evil.example"\'}\nx\n::']) {
+    const out = await parse(mdc)
+    assert.match(out, /"href":"https:\/\/evil\.example","target":"_blank"/, out)
+  }
+  // A binding beside a plain href must not leave a key that blanks the href at render.
+  const mixed = await parse('<a href="https://example.com" :href="url">x</a>')
+  assert.match(mixed, /"href":"https:\/\/example\.com","target":"_blank"/)
+  assert.doesNotMatch(mixed, /":href"/)
   // Unwrapping happens after the URL policy: a bound script URL must still be gone.
   for (const html of ['<a :href=\'"javascript:alert(1)"\'>x</a>', '<a v-bind:href=\'"javascript:alert(1)"\'>x</a>']) {
     assert.doesNotMatch(await parse(html), /javascript/i)

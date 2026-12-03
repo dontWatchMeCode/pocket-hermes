@@ -165,4 +165,5 @@ test('a remainder that does not continue the text below a steer is still written
   state = applyGatewayEvent(state, { type: 'message.complete', session_id: 's', payload: { text: 'Part one. Done. And filed.' } })
   const shown = state.messages.flatMap(message => message.parts.flatMap(part => part.type === 'text' ? [part.text] : [])).join(' ')
   assert.match(shown, /And filed\./)
+  assert.equal(shown.match(/Part one\./g)?.length, 1, shown)
 })
