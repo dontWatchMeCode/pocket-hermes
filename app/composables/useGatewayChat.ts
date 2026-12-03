@@ -1,7 +1,7 @@
 import type { SessionResumeResult, AttachedImageResult, FileAttachResult, ImageDetachResult } from '~~/third_party/hermes/gateway-contract.generated'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
-import { attachmentLabel, attachmentRequest, MAX_ATTACHMENT_DATA_URL, promptWithAttachments } from '~~/shared/attachments'
+import { attachmentRequest, IMAGE_ONLY_PROMPT, MAX_ATTACHMENT_DATA_URL, promptWithAttachments, userRowText } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
 import { applyGatewayEvent, closeOpenParts, isTurnActivity, transcriptState } from '~~/shared/gateway-transcript'
 import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type HistoryPage } from '~~/shared/chat'
@@ -534,7 +534,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
    * into the prompt text.
    */
   async function attachFile(item: ComposerAttachment, sessionId: string): Promise<{ ref: string, path?: string }> {
-    if (item.refText && item.stagedFor === sessionId) return { ref: item.refText, path: item.gatewayPath }
+    if (item.stagedFor === sessionId && (item.refText || item.gatewayPath)) return { ref: item.refText ?? '', path: item.gatewayPath }
     const dataUrl = await readDataUrl(item.file)
     if (dataUrl.length > MAX_ATTACHMENT_DATA_URL) throw new Error(`${item.name} is too large to attach.`)
     // Bytes reach the box through Nitro (the dashboard's browser-upload surface may be
@@ -548,7 +548,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (request.method === 'image.attach') {
         const result = await gatewayRequest<AttachedImageResult>(request.method, request.params, 120_000)
         if (!result.attached) throw new AttachmentRefusedError(result.message || `Could not attach ${item.name}`)
-        return { ref: [result.text, result.remainder].filter(Boolean).join('\n'), path: result.path ?? undefined }
+        // The image rides the session, not the prompt: the gateway appends its own `@image:`
+        // line to the stored row. The reply's `text` is a display hint and stays out.
+        return { ref: '', path: result.path ?? staged.path }
       }
       const result = await gatewayRequest<FileAttachResult>(request.method, request.params, 120_000)
       if (!result.attached) throw new AttachmentRefusedError(`Could not attach ${item.name}`)
@@ -635,7 +637,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         refs.push(staged.ref)
         ensureLive()
       }
-      const prompt = promptWithAttachments(transport, refs)
+      const images = attachments.filter(item => item.kind === 'image' && item.gatewayPath)
+      // An image-only turn still needs words to submit; this matches the desktop app.
+      const prompt = promptWithAttachments(transport || (images.length ? IMAGE_ONLY_PROMPT : ''), refs)
       if (!prompt) throw new Error(`${attachments[0]?.name ?? 'That file'} produced no reference to send.`)
       ensureLive()
       localId = randomId()
@@ -648,7 +652,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       messages.value = [...messages.value, {
         id: `local-${localId}`,
         role: 'user',
-        parts: [{ type: 'text', text: visible || attachmentLabel(attachments) }]
+        // Same shape as the stored row, so the bubble renders identically before and after a reload.
+        parts: [{ type: 'text', text: userRowText(visible || (images.length ? IMAGE_ONLY_PROMPT : ''), refs, images.map(item => item.gatewayPath!)) }]
       }]
       // A live-but-silent socket must surface as "unconfirmed", not wedge the composer, so
       // this waits for the ACK with a bound. It is never retried automatically.

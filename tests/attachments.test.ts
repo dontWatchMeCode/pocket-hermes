@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  attachmentDisplayName,
   attachmentKind,
   attachmentLabel,
   attachmentRejectReason,
@@ -10,6 +11,8 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_DATA_URL,
   MAX_ATTACHMENTS,
+  messageAttachments,
+  userRowText,
   promptWithAttachments,
   sanitizeAttachmentName,
   isUploadPath,
@@ -141,4 +144,32 @@ test('the proxy accepts staged paths but not unsafe or foreign ones', () => {
   assert.ok(MUTATION_METHODS.includes('file.attach'))
   assert.ok(MUTATION_METHODS.includes('image.attach'))
   assert.ok(MUTATION_METHODS.includes('image.detach'))
+})
+
+test('a stored image row splits into its text and image refs', () => {
+  const stored = '[User attached image: pwa-39909e58-fa34-494f-8edb-982430b9712f-Shot 1.png]\n\nwhats on this image\n@image:`/opt/data/uploads/pwa-39909e58-fa34-494f-8edb-982430b9712f-Shot 1.png`\n[screenshot]'
+  assert.deepEqual(messageAttachments(stored), {
+    text: 'whats on this image',
+    images: ['/opt/data/uploads/pwa-39909e58-fa34-494f-8edb-982430b9712f-Shot 1.png'],
+    files: []
+  })
+  assert.deepEqual(messageAttachments('two\n@image:/a.png\n@image:"/b `x`.png"\n[screenshot detail=high]\n[screenshot]').images, ['/a.png', '/b `x`.png'])
+})
+
+test('leading file refs lift out; placeholders stay without an image', () => {
+  assert.deepEqual(messageAttachments('@file:`/opt/data/uploads/a b.txt`\n@file:/c.md\n\nread these'), {
+    text: 'read these', images: [], files: ['/opt/data/uploads/a b.txt', '/c.md']
+  })
+  assert.deepEqual(messageAttachments('see @file:/x.txt\n[screenshot]'), { text: 'see @file:/x.txt\n[screenshot]', images: [], files: [] })
+})
+
+test('a local row round-trips through the stored shape', () => {
+  const row = userRowText('look', ['@file:/a.txt'], ['/opt/data/uploads/pwa-x-my shot.png', '/b.png'])
+  assert.equal(row, '@file:/a.txt\n\nlook\n@image:`/opt/data/uploads/pwa-x-my shot.png`\n@image:/b.png')
+  assert.deepEqual(messageAttachments(row), { text: 'look', images: ['/opt/data/uploads/pwa-x-my shot.png', '/b.png'], files: ['/a.txt'] })
+})
+
+test('staged names drop their uuid prefix', () => {
+  assert.equal(attachmentDisplayName('/opt/data/uploads/pwa-39909e58-fa34-494f-8edb-982430b9712f-Shot 1.png'), 'Shot 1.png')
+  assert.equal(attachmentDisplayName('/tmp/plain.png'), 'plain.png')
 })

@@ -92,6 +92,73 @@ export function promptWithAttachments(text: string, refs: readonly string[]): st
   return [refs.filter(ref => ref.trim()).join('\n'), text.trim()].filter(Boolean).join('\n\n')
 }
 
+export const IMAGE_ONLY_PROMPT = 'What do you see in this image?'
+
+/** The ref spelling the gateway writes: quoted only when the path needs it. */
+function formatRef(path: string): string {
+  if (!/[\s()[\]{}<>"'`]/.test(path)) return path
+  const quote = ['`', '"', '\''].find(mark => !path.includes(mark))
+  return quote ? `${quote}${path}${quote}` : path
+}
+
+/** A local user row in the stored shape: `@file:` refs, the text, then `@image:` lines. */
+export function userRowText(text: string, fileRefs: readonly string[], imagePaths: readonly string[]): string {
+  const images = imagePaths.map(path => `@image:${formatRef(path)}`).join('\n')
+  return [promptWithAttachments(text, fileRefs), images].filter(Boolean).join('\n')
+}
+
+export interface MessageAttachments {
+  /** What the user typed, without the reference lines. */
+  text: string
+  images: string[]
+  files: string[]
+}
+
+const REF_VALUE = '(`[^`\\n]+`|"[^"\\n]+"|\'[^\'\\n]+\'|\\S+)'
+const IMAGE_LINE = new RegExp(`^@image:${REF_VALUE}\\s*$`)
+const FILE_LINE = new RegExp(`^@file:${REF_VALUE}\\s*$`)
+// The gateway stores one `[screenshot]` line per native-vision image; older PWA builds also
+// put the attach reply's `[User attached image: …]` into the prompt.
+const IMAGE_NOISE = /^\[(?:screenshot(?: detail=\w+)?|User attached image: [^\]\n]+)\]\s*$/
+
+/** The quoting `@image:` / `@file:` refs use: a backtick, double or single quote, or bare. */
+function refValue(raw: string): string {
+  const quote = raw[0]
+  return quote && '`"\''.includes(quote) && raw.endsWith(quote) && raw.length > 1 ? raw.slice(1, -1) : raw
+}
+
+/**
+ * Split a user row into its typed text and the attachments the gateway recorded: `@image:`
+ * lines anywhere (stored after the text), leading `@file:` lines (sent before it). Placeholder
+ * lines go only when an image explains them, so a typed `[screenshot]` stays.
+ */
+export function messageAttachments(text: string): MessageAttachments {
+  const lines = text.split('\n')
+  const images: string[] = []
+  const files: string[] = []
+  let rest = lines.filter((line) => {
+    const image = IMAGE_LINE.exec(line.trim())
+    if (image) images.push(refValue(image[1]!))
+    return !image
+  })
+  let start = 0
+  while (start < rest.length) {
+    const line = rest[start]!.trim()
+    const file = FILE_LINE.exec(line)
+    if (file) files.push(refValue(file[1]!))
+    else if (line) break
+    start++
+  }
+  rest = rest.slice(start)
+  if (images.length) rest = rest.filter(line => !IMAGE_NOISE.test(line.trim()))
+  return { text: rest.join('\n').trim(), images, files }
+}
+
+/** The leaf name a reference shows as; staged copies drop their `pwa-<uuid>-` prefix. */
+export function attachmentDisplayName(path: string): string {
+  return (path.split('/').at(-1) ?? path).replace(/^pwa-[0-9a-f-]{36}-/, '')
+}
+
 /** Only an absolute path Nitro staged can be attached or deleted. */
 export function isUploadPath(value: string): boolean {
   if (!value.startsWith('/') || value.includes('%') || value.includes('\\')) return false

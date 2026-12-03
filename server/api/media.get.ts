@@ -1,14 +1,18 @@
 import { isImageMediaPath } from '../../shared/media'
 import { dashboard } from '../utils/dashboard'
-import { readMediaImage, withMediaRead } from '../utils/media'
+import { readMediaImage, readStagedImage, withMediaRead } from '../utils/media'
+import { isStagedUpload } from '../utils/uploads'
 
 export default defineEventHandler(async (event) => {
   const path = getQuery(event).path
   if (!isImageMediaPath(path)) throw createError({ statusCode: 400, statusMessage: 'Invalid image path' })
   try {
     // The dashboard enforces resolved media roots, symlink safety and its file-size cap.
+    // Images the user attached sit in this app's staging dir, outside those roots: only
+    // that dir is read through the file manager.
+    const staged = await isStagedUpload(path)
     const image = await withMediaRead(async () => {
-      const response = await dashboard().request(`/api/media?path=${encodeURIComponent(path)}`)
+      const response = await dashboard().request(`${staged ? '/api/files/download' : '/api/media'}?path=${encodeURIComponent(path)}`)
       if (!response.ok) {
         await response.body?.cancel()
         throw createError({
@@ -16,7 +20,7 @@ export default defineEventHandler(async (event) => {
           statusMessage: 'Image is unavailable'
         })
       }
-      return readMediaImage(response)
+      return staged ? readStagedImage(response, path) : readMediaImage(response)
     })
     setResponseHeaders(event, {
       'Content-Type': image.mime,

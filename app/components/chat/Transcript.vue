@@ -327,17 +327,15 @@ onBeforeUnmount(() => {
           class="flex min-w-0"
           :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
         >
-          <div class="chat-bubble" :class="row.role === 'user' && 'chat-bubble-user max-w-[88%] sm:max-w-[78%]'">
-            <Suspense v-if="row.role === 'assistant'" @resolve="settled(); markdownReady()">
+          <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" />
+          <div v-else class="chat-bubble">
+            <Suspense @resolve="settled(); markdownReady()">
               <ChatComark
                 :value="row.part.text"
                 :streaming="isPartStreaming(row.part)"
                 class="[&_img]:max-h-[70vh] [&_img]:max-w-full [&_img]:rounded-lg [&_img]:object-contain"
               />
             </Suspense>
-            <p v-else class="whitespace-pre-wrap">
-              {{ row.part.text }}
-            </p>
           </div>
         </div>
         <div v-else class="flex items-center gap-2 px-1 pb-3 text-sm text-(--chat-muted)">
