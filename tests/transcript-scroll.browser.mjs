@@ -25,7 +25,7 @@ try {
   browser('wait', '--text', 'Result 200:')
   browser('wait', '--fn', `document.querySelectorAll('[data-row-key][data-parked="true"]').length > 500`)
   check(`document.querySelectorAll('[data-row-key][data-parked="false"]').length < 60`)
-  check(`[...document.querySelectorAll('[data-row-key][data-parked="true"]')].every(e => e.getBoundingClientRect().height > 0 && !e.firstElementChild)`)
+  check(`[...document.querySelectorAll('[data-row-key][data-parked="true"]')].every(e => e.getBoundingClientRect().height > 0 && [...e.children].every(c => c.classList.contains('sr-only')))`)
   // Read an older range rather than the live edge.
   browser('eval', `(() => {
     const v = document.querySelector('.chat-viewport');
@@ -48,8 +48,8 @@ try {
 
   // At the very top browsers don't anchor; the reader must still stay on the same row
   // while the older page lands above it (not be shown the new page's first message).
-  // The page joins the first turn, so the first row (its group header) stays the same and
-  // the older parts land under it; the reader stays on the text after the header.
+  // The hold carries the first text/activity row, never a group header. The page ends on a
+  // call, so it joins the first group: that header's row (its DOM node) must survive.
   browser('eval', `(() => {
     const v = document.querySelector('.chat-viewport');
     v.dispatchEvent(new WheelEvent('wheel'));
@@ -58,17 +58,21 @@ try {
   browser('wait', '250')
   browser('eval', `(() => {
     const v = document.querySelector('.chat-viewport');
-    const [first, row] = v.querySelectorAll('[data-row-key]');
+    const row = v.querySelector('[data-row-type="text"], [data-row-type="activity"]');
     window.__reading = { key: row.dataset.rowKey, top: row.getBoundingClientRect().top };
-    window.__first = first.dataset.rowKey;
+    window.__header = v.querySelector('[data-row-type="group"]');
+    window.__headerKey = window.__header.dataset.rowKey;
+    window.__used = () => Number(window.__header.textContent.match(/Used (\\d+)/)?.[1]);
+    window.__headerCalls = window.__used();
   })()`)
   mockAction('Prepend older history')
   browser('wait', '1600') // Past the hold window, so late Markdown layout is included.
   check(`(() => {
     const v = document.querySelector('.chat-viewport');
     const row = [...document.querySelectorAll('[data-row-key]')].find(e => e.dataset.rowKey === window.__reading.key);
-    return v.querySelector('[data-row-key]').dataset.rowKey === window.__first &&
-      v.scrollTop > 1000 && row && Math.abs(row.getBoundingClientRect().top - window.__reading.top) < 2;
+    return v.scrollTop > 1000 && row && Math.abs(row.getBoundingClientRect().top - window.__reading.top) < 2 &&
+      window.__header.isConnected && window.__header.dataset.rowKey === window.__headerKey &&
+      window.__used() > window.__headerCalls;
   })()`)
 
   // Open a group and tool, unmount them by scrolling away, then return.

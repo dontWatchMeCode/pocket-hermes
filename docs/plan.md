@@ -90,7 +90,9 @@ newer recovery races are harness-tested only):
   turn. The chat page's floating info button (fixed, top right of the viewport) opens with
   the chat's name, its model and the mock toggle; opening mock suspends the shared socket
   (no dialing, heartbeat or reconnect), skips the sessions fetch and the activity poll, and
-  closing it — by that toggle, the back button or a fresh URL — re-arms all three.
+  closing it — by that toggle, the back button or a fresh URL — re-arms all three. The
+  trigger is labelled "Chat info" ("Chat info (mock chat)" while mock) and takes focus back
+  after the toggle remounts the page; the flag is dropped if that navigation fails.
 - Attachments: the paperclip, a paste or a drop queues up to four files (16 MiB each) as chips
   with an image thumbnail, size and a remove button. Bytes stay in the browser until send; Nitro
   then stages the file under the dashboard's managed root (`/api/files/upload-stream`, cookie
@@ -423,8 +425,9 @@ scope 3 (UI) are not started and not certified.
   don't anchor at `scrollTop` 0 (iOS Safari never does), so `ChatTranscript` keeps the first
   visible text/activity row at its offset, with native anchoring off, for a fixed 2 s
   (late Markdown included). Group headers and the history row never carry the position: a
-  page cut inside a long tool turn joins that turn's group row and lands under it. A prepend
-  is detected by the first source part, not the first row. A turn streaming below doesn't
+  page cut inside a long tool turn ends on a call, so it joins that turn's first activity
+  group and lands under that group's row. A prepend is detected by the first source part, not
+  the first row. A turn streaming below doesn't
   move the held row, and reader scrolling picks a new row instead of ending the hold.
   JavaScript follows content growth only while the viewport is at the bottom; only scrolling
   away stops it, not a click or wheel that moves nothing.
@@ -433,27 +436,41 @@ scope 3 (UI) are not started and not certified.
   once before it can shed offscreen DOM.
   `SCROLL_TEST_URL=http://127.0.0.1:3310 node tests/transcript-scroll.browser.mjs` checks measured
   spacers, prepending (also into the first turn and while a turn streams), following after
-  input at the live edge and restored expansion using a 200-turn mock transcript.
+  input at the live edge and restored expansion using a 200-turn mock transcript. The mock
+  older page ends on a call, so it joins the first group: the test asserts that header's DOM
+  node is still connected under the same key and now reports more calls.
   A "Working…" row stands in while a turn runs with nothing visibly live.
 - Presentation: the workspace is a charcoal surface (`#111`) with a darker sidebar and a
-  centred 60rem chat lane. Stored assistant/tool segments with the same role are merged into
+  centred 60rem chat lane. The chat's info button floats at the viewport's top right (0.75rem
+  inset; on desktop `top` 0.75rem, `right` 1.5rem), sized by `--chat-info-size` (2.5rem) with
+  `--chat-info-clear` (`size + 1.5rem`) in `main.css`. The phone header is a three-column grid
+  that reserves the button's width on the right, so the read-only badge never runs under it and
+  the title truncates; desktop has no header, so the transcript and the empty/error lane start
+  `--chat-info-clear` down. Stored assistant/tool segments with the same role are merged into
   one turn for display (`shared/chat-presentation.ts`) without touching the underlying
   messages, so history and the live reducer stay unchanged. Activity keeps source order: each run
-  of thoughts/tools between two texts of a turn is its own group (named after its first part)
-  with an expandable summary — "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
-  distinct tool names and `failed`/`stopped`/`unavailable` counts. Expanded tool/thought rows
+  of thoughts/tools between two texts of a turn is its own group with an expandable summary —
+  "Thinking…", "Using <tool>…" while working, otherwise "Used N" with
+  distinct tool names and `failed`/`stopped`/`unavailable` counts. A group is named
+  `group:<first part key>`, but a group already shown keeps its id while the member it was named
+  after is still in the run: `Transcript.vue` hands the previous rows' group ids to the computed,
+  so an older page joining the front or the live turn growing never remounts the header. Open
+  state is keyed by member part keys, not the header id. Expanded tool/thought rows
   default to one-line previews; native `<details>` opens their full input/result or text.
-  User turns sit right in rounded bubbles; assistant turns sit left on the page background,
-  aligned with the activity rows, with no panel of their own.
-  Bubble text is 15px/1.5 with 8px × 12px padding and 12px after a user bubble, 24px after
-  assistant text (no panel, so separate replies need the room); inside a bubble
+  Only user turns have a panel: they sit right in a rounded bubble (8px × 12px padding, 18px
+  radius). Assistant turns sit left on the page background, aligned with the activity rows,
+  with no panel of their own.
+  Text type is 15px/1.5 on the transcript lane; after a user bubble the gap is 12px, after
+  assistant text 24px (no panel, so separate replies need the room). Inside a bubble
   Nuxt UI's prose margins are stripped for one rhythm (blocks 8px apart, 16px above a
-  heading, list items tight, code and tables 14px) so a reply reads as conversation.
+  heading, list items tight, code and tables 14px), including inside blockquotes and between
+  block children of list items, so a reply reads as conversation; code blocks keep Nuxt UI's
+  own padding.
   The composer shares the lane
   with a rounded field, and the new-chat page centres its composer under the prompt.
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
-- `pnpm test` runs 189 Node built-in tests in seventeen files: history mapping, raw-bound
+- `pnpm test` runs 194 Node built-in tests in eighteen files: history mapping, raw-bound
   pagination, newest-page merge/retention/rewind, the top-of-history edge and the ambiguous
   queued/orphan tool result (`tests/history.test.ts`, 16 tests; `tests/history-edge.test.ts`,
   2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 22),
@@ -468,8 +485,9 @@ scope 3 (UI) are not started and not certified.
   and proxy — marker conversion, code/non-image refusal, data-URL validation,
   oversized-response cancellation and bounded reads with a 429 (`tests/media.test.ts`, 10),
   unconfirmed-send records and their confirmation rules (`tests/pending-prompt.test.ts`), and
-  eight `useComposerCommands` tests (`tests/composer-commands.test.ts`). Seven tests cover the
-  chat presentation layer (`tests/chat-presentation.test.ts`).
+  eight `useComposerCommands` tests (`tests/composer-commands.test.ts`). Eleven tests cover the
+  chat presentation layer (`tests/chat-presentation.test.ts`), including a group that keeps its
+  id while an older page joins its front and distinct ids for several kept groups in one turn.
   `tests/gateway-harness.ts` runs the real chat and connection composables over a scripted
   socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (65) covers cold
   attach, reconnect and reattach, held/shown request ownership, pending-prompt recovery, Stop

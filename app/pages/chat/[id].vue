@@ -126,9 +126,24 @@ function stopMockWorking() {
   setSessionActivity(id, null)
 }
 
-function toggleMock() {
-  return navigateTo(mock.value ? `/chat/${id}` : `/chat/${id}?mock=1`)
+// Toggling mock remounts this page: the new one gives the keyboard back to the info button.
+// Cleared when the navigation fails, so it never fires on an unrelated mount.
+const refocusInfo = useState('chat-info-refocus', () => false)
+const info = useTemplateRef<HTMLElement>('info')
+
+async function toggleMock() {
+  refocusInfo.value = true
+  // `router.push` resolves `undefined` once it navigated, a failure object when it did not.
+  const result = await Promise.resolve(navigateTo(mock.value ? `/chat/${id}` : `/chat/${id}?mock=1`))
+    .catch(() => false)
+  if (result !== undefined) refocusInfo.value = false
 }
+
+onMounted(() => {
+  if (!refocusInfo.value) return
+  refocusInfo.value = false
+  info.value?.querySelector('button')?.focus()
+})
 
 function reconnect() {
   if (mock.value) {
@@ -513,7 +528,8 @@ onBeforeUnmount(() => {
         v-else
         class="chat-viewport min-h-0 flex-1 overflow-y-auto"
       >
-        <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8">
+        <!-- Desktop has no header: clear the floating info button, as the transcript does. -->
+        <div class="chat-lane px-3 pt-5 text-[15px] leading-6 sm:px-6 sm:pt-8 md:pt-(--chat-info-clear)">
           <div v-if="!mock && historyError" class="mb-4 rounded-xl border border-(--ui-error)/30 bg-(--ui-error)/5 px-3 py-2 text-sm text-(--ui-error)">
             {{ historyError.message }}
             <button type="button" class="relative underline tap-target" @click="checkRecovery">
@@ -725,7 +741,7 @@ onBeforeUnmount(() => {
 
     <!-- Fixed to the viewport's top right: in the phone header's empty right side, over the
          transcript's top corner on desktop. Rows scroll under it like under any floating button. -->
-    <div class="fixed top-[max(0.5rem,env(safe-area-inset-top))] right-[calc(0.75rem+env(safe-area-inset-right))] z-20 sm:right-[calc(1.5rem+env(safe-area-inset-right))] md:top-3">
+    <div ref="info" class="fixed top-[max(0.5rem,env(safe-area-inset-top))] right-[calc(0.75rem+env(safe-area-inset-right))] z-20 md:top-3 md:right-[calc(1.5rem+env(safe-area-inset-right))]">
       <ChatInfoButton
         :title="title"
         :model="model"

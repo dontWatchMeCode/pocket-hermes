@@ -103,10 +103,11 @@ watch(() => mock.value, (on) => {
 
     <!-- Landscape phones reach `md`: keep both edges off the notch and the rounded corners. -->
     <div class="flex min-w-0 flex-1 flex-col pr-[env(safe-area-inset-right)] max-md:pl-[env(safe-area-inset-left)]">
-      <!-- Equal flexible sides keep the title centred whatever sits on the right. The chat's
+      <!-- Equal sides keep the title centred while there is room; they never shrink below their
+           content, so a long title truncates instead of running under the badge. The chat's
            model and mock toggle live in the chat page's floating info button. -->
-      <header class="flex items-center gap-2 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
-        <div class="flex flex-1 basis-0">
+      <header class="grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-2 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+        <div class="flex">
           <UButton
             icon="i-lucide-menu"
             color="neutral"
@@ -119,10 +120,12 @@ watch(() => mock.value, (on) => {
         <span class="min-w-0 truncate text-sm font-medium">
           {{ currentTitle }}
         </span>
-        <div class="flex flex-1 basis-0 items-center justify-end gap-2">
+        <div class="flex items-center justify-end gap-2">
           <span v-if="readonly" class="shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-400">
             read-only
           </span>
+          <!-- The chat page's floating info button sits here (same 0.75rem inset as this header). -->
+          <span class="w-(--chat-info-size) shrink-0" aria-hidden="true" />
         </div>
       </header>
 

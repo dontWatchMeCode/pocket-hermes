@@ -15,9 +15,9 @@ const emit = defineEmits<{ toggleMock: [] }>()
       icon="i-lucide-info"
       color="neutral"
       variant="subtle"
-      class="relative size-10 justify-center rounded-full shadow-lg"
-      aria-label="Chat info"
-      title="Chat info"
+      class="relative size-(--chat-info-size) justify-center rounded-full shadow-lg"
+      :aria-label="mock ? 'Chat info (mock chat)' : 'Chat info'"
+      :title="mock ? 'Chat info (mock chat)' : 'Chat info'"
     >
       <span
         v-if="mock"
@@ -44,13 +44,11 @@ const emit = defineEmits<{ toggleMock: [] }>()
         <button
           type="button"
           class="mt-1.5 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-300 transition-colors hover:bg-white/5 hover:text-white"
-          :aria-pressed="mock"
           title="Fixtures only — no prompts, no model turns"
           @click="emit('toggleMock')"
         >
           <UIcon :name="mock ? 'i-lucide-x' : 'i-lucide-flask-conical'" class="size-4 shrink-0 text-neutral-400" />
           <span class="min-w-0 flex-1">{{ mock ? 'Exit mock chat' : 'Mock chat' }}</span>
-          <UIcon v-if="mock" name="i-lucide-check" class="size-4 shrink-0 text-(--ui-primary)" />
         </button>
       </div>
     </template>

@@ -19,17 +19,20 @@ export type TranscriptRow
 /**
  * One row per source part, not per merged turn (one turn can contain hundreds of calls).
  * Activity stays in source order: each run between two texts is its own group.
+ * `shownGroups` are the group ids of the previous call: a run keeps its id while any member
+ * it was named after is still in it, so an older page joining its front (or the live turn
+ * growing its end) never remounts a header already on screen.
  */
-export function transcriptRows(messages: DisplayMessage[], openGroups: ReadonlySet<string>): TranscriptRow[] {
+export function transcriptRows(messages: DisplayMessage[], openGroups: ReadonlySet<string>, shownGroups: ReadonlySet<string> = new Set()): TranscriptRow[] {
   const rows: TranscriptRow[] = []
   for (const message of messages) {
     let run: ActivityEntry[] = []
     const flush = () => {
       if (!run.length) return
-      // Named after its first part and opened by its members: source part keys survive
-      // older pages joining and the live turn growing, which rename the merged turn.
+      // Opened by its members, not its id: their source part keys survive every rename.
       const open = run.some(entry => openGroups.has(entry.key))
-      rows.push({ id: `group:${run[0]!.key}`, type: 'group', entries: run, open })
+      const id = run.map(entry => `group:${entry.key}`).find(id => shownGroups.has(id)) ?? `group:${run[0]!.key}`
+      rows.push({ id, type: 'group', entries: run, open })
       if (open) rows.push(...run.map(entry => ({ id: entry.key, type: 'activity' as const, part: entry.part })))
       run = []
     }

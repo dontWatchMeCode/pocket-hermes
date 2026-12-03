@@ -101,7 +101,10 @@ export function mockRunning(): ChatMessage[] {
   return [...mockMessages(), ...mockRunningTurn()]
 }
 
-/** Assistant-only rows, like a history page cut inside one long tool turn. */
+/**
+ * Assistant-only rows, like a history page cut inside one long tool turn: it ends on a call,
+ * so a page prepended before a segment joins that segment's first activity group.
+ */
 export function mockTurnSegment(prefix: string, count = 40): ChatMessage[] {
   return Array.from({ length: count }, (_, index) => ({
     id: `${prefix}-${index}`,
@@ -111,7 +114,7 @@ export function mockTurnSegment(prefix: string, count = 40): ChatMessage[] {
         type: 'data-tool',
         data: { callId: `${prefix}-tool-${index}`, name: 'read_file', label: 'read_file', state: 'completed', input: { path: `src/step-${index}.ts` }, output: 'ok' }
       },
-      { type: 'text', text: `Step ${index + 1}: read the next file before deciding.`, state: 'done' }
+      ...(index < count - 1 ? [{ type: 'text' as const, text: `Step ${index + 1}: read the next file before deciding.`, state: 'done' as const }] : [])
     ]
   }))
 }

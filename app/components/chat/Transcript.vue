@@ -36,9 +36,10 @@ const holding = ref(false)
 let holdTimer: ReturnType<typeof setTimeout> | undefined
 const HOLD_MS = 2000
 type Row = TranscriptRow | { id: string, type: 'history' } | { id: string, type: 'working' }
-const rows = computed<Row[]>(() => [
+// Group ids carry over from the previous rows, so a group that grows at either end keeps its row.
+const rows = computed<Row[]>(previous => [
   ...(props.hasOlder ? [{ id: 'history', type: 'history' as const }] : []),
-  ...transcriptRows(props.messages, openGroups),
+  ...transcriptRows(props.messages, openGroups, new Set(previous?.flatMap(row => row.type === 'group' ? [row.id] : []))),
   ...(props.thinking ? [{ id: 'working', type: 'working' as const }] : [])
 ])
 const CHROME = new Set(['history', 'working'])
@@ -258,7 +259,8 @@ onBeforeUnmount(() => {
     <p class="sr-only" role="status">
       {{ announcement }}
     </p>
-    <div ref="content" class="chat-lane py-3 text-[15px] leading-normal" :class="revealed ? 'enter-fade' : 'opacity-0'">
+    <!-- Desktop has no header: the top padding clears the floating info button for the first row. -->
+    <div ref="content" class="chat-lane py-3 text-[15px] leading-normal md:pt-(--chat-info-clear)" :class="revealed ? 'enter-fade' : 'opacity-0'">
       <ChatMeasuredRow
         v-for="row in rows"
         :key="row.id"
@@ -325,7 +327,7 @@ onBeforeUnmount(() => {
           class="flex min-w-0"
           :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
         >
-          <div class="chat-bubble" :class="row.role === 'user' ? 'chat-bubble-user max-w-[88%] sm:max-w-[78%]' : 'chat-bubble-assistant'">
+          <div class="chat-bubble" :class="row.role === 'user' && 'chat-bubble-user max-w-[88%] sm:max-w-[78%]'">
             <Suspense v-if="row.role === 'assistant'" @resolve="settled(); markdownReady()">
               <ChatComark
                 :value="row.part.text"

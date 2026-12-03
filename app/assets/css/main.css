@@ -17,6 +17,10 @@
   --ui-container: 60rem;
   /* Replaced on the client by the visible viewport height (plugins/viewport.client.ts). */
   --app-height: 100dvh;
+  /* The chat page's floating info button (0.75rem from the top on desktop): the phone header
+     keeps its width free, and desktop lanes start this far down to clear it. */
+  --chat-info-size: 2.5rem;
+  --chat-info-clear: calc(var(--chat-info-size) + 1.5rem);
 }
 
 html.dark {
@@ -85,26 +89,18 @@ html.dark .shiki span {
   mask-image: linear-gradient(to bottom, transparent 0, #000 10px);
 }
 
+/* Text type comes from the transcript lane. Assistant text sits on the page itself, lined up
+   with the activity rows; only user turns get a panel. */
 @utility chat-bubble {
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  padding: 0.5rem 0.75rem;
-  border-radius: 1.125rem;
-  font-size: 0.9375rem;
-  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-/* Assistant text sits on the page itself: no panel, so it lines up with the activity rows. */
-@utility chat-bubble-assistant {
-  max-width: 100%;
-  padding: 0;
-  border-radius: 0;
-}
-
 @utility chat-bubble-user {
-  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 1.125rem;
   background: var(--chat-user);
 }
 
@@ -138,14 +134,21 @@ html.dark .shiki span {
 
 /* Model markdown inside a bubble reads as conversation, not a document page. Nuxt UI's prose
    spacing (my-5, mt-12, leading-7…) is for articles: here every margin is stripped and one
-   rhythm replaces it — blocks 8px apart, air only above a heading, list items tight. */
+   rhythm replaces it — blocks 8px apart, air only above a heading, list items tight. The
+   resets match the gap rules' specificity and come first, so the gaps always win (code
+   blocks and tables are wrapped in a `div` that carries Nuxt UI's margin). */
 .chat-bubble :is(p, ul, ol, blockquote, hr, h1, h2, h3, h4, h5, h6, li),
-.chat-bubble > div > div {
+.chat-bubble > div > *,
+.chat-bubble :is(blockquote, li) > * {
   margin-block: 0;
   line-height: inherit;
 }
 
-.chat-bubble > div > * + * {
+/* Inside a list item only blocks are spaced: inline children (code is inline-block) would
+   take the margin too. */
+.chat-bubble > div > * + *,
+.chat-bubble blockquote > * + *,
+.chat-bubble li > :is(p, ul, ol, div, blockquote, hr, h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, div, blockquote, hr, h1, h2, h3, h4, h5, h6) {
   margin-top: 0.5rem;
 }
 
@@ -185,10 +188,6 @@ html.dark .shiki span {
 .chat-bubble :is(pre, table, blockquote) {
   font-size: 0.875rem;
   line-height: 1.5;
-}
-
-.chat-bubble pre {
-  padding: 0.625rem 0.75rem;
 }
 
 .chat-bubble :is(th, td) {
