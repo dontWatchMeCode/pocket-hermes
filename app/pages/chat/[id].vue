@@ -3,6 +3,7 @@ import type { ChatNotice } from '~/components/chat/Notices.vue'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
+import { findSessionRow } from '~~/shared/pins'
 import { delegateRunningLabel } from '~~/shared/session-badges'
 import { attachmentLabel } from '~~/shared/attachments'
 import { transcriptState } from '~~/shared/gateway-transcript'
@@ -374,8 +375,7 @@ function retryOlder() {
 
 const { sessions } = useSessions()
 // A compressed chat lists under its newest id; this route may name an earlier one.
-const title = computed(() => (sessions.value?.find(session => session.id === id)
-  ?? sessions.value?.find(session => session.lineage?.includes(id)))?.title ?? NEW_CHAT_TITLE)
+const title = computed(() => findSessionRow(id, sessions.value)?.title ?? NEW_CHAT_TITLE)
 useHead({ title: () => `${title.value} · Hermes` })
 
 function onCaret(text: string, position: number) {

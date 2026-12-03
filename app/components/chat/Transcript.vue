@@ -159,14 +159,16 @@ function toggleDetail(id: string, open: boolean) {
 }
 
 // One copy button per turn, under its last reply text: commentary between tools is not the answer.
+// A steer row stays inside the running turn's boundary.
 const answerRows = computed(() => {
   const ids = new Set<string>()
   let last = ''
   for (const row of rows.value) {
-    if (row.type === 'text' && row.role === 'user') {
+    if (row.type !== 'text' || isSteerRow(row)) continue
+    if (row.role === 'user') {
       if (last) ids.add(last)
       last = ''
-    } else if (row.type === 'text') last = row.id
+    } else last = row.id
   }
   if (last) ids.add(last)
   return ids

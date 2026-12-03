@@ -2,11 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseMarkdown } from '@comark/nuxt/parse'
 import security from '@comark/nuxt/plugins/security'
+import shiki from '@comark/nuxt/plugins/shiki'
 import { markdownExternalLinks, markdownPropFilter, markdownSecurityOptions } from '../shared/markdown-security.ts'
 import { mediaImagePlugin } from '../shared/media.ts'
 
 async function parse(markdown: string) {
   const tree = await parseMarkdown(markdown, { plugins: [security(markdownSecurityOptions), markdownPropFilter, markdownExternalLinks, mediaImagePlugin] })
+  return JSON.stringify(tree.nodes)
+}
+
+/** The real plugin list from `Comark.ts`, highlighter included. */
+async function parseHighlighted(markdown: string) {
+  const tree = await parseMarkdown(markdown, {
+    plugins: [security(markdownSecurityOptions), markdownPropFilter, markdownExternalLinks, mediaImagePlugin, shiki({ languages: [] })]
+  })
   return JSON.stringify(tree.nodes)
 }
 
@@ -39,6 +48,29 @@ test('model markdown cannot inject markup, handlers, styles or script URLs', asy
   }
 })
 
+test('model HTML cannot borrow app styles, ids or focus', async () => {
+  const overlay = await parseHighlighted('<div class="fixed inset-0 z-50 bg-black" id="app" style="display:flex">fake login</div>')
+  assert.doesNotMatch(overlay, /"class"/, overlay)
+  assert.doesNotMatch(overlay, /"id"/, overlay)
+  assert.doesNotMatch(overlay, /"style"/, overlay)
+  for (const markdown of [
+    '<div tabindex="0" autofocus>d</div>',
+    '<a href="https://example.com" ping="https://evil.example">x</a>',
+    '<div :class="fixed">d</div>',
+    '<div className="fixed">d</div>',
+    '::div{class="fixed inset-0"}'
+  ]) {
+    const output = await parseHighlighted(markdown)
+    assert.doesNotMatch(output, /"class"|"tabindex"|"autofocus"|"ping"|"className"/, `${markdown}: ${output}`)
+  }
+})
+
+test('Shiki still styles fences after the prop filter runs', async () => {
+  const output = await parseHighlighted('```ts\nconst x: number = 1\n```')
+  assert.match(output, /"class":"shiki /, output)
+  assert.match(output, /"style":"color:/, output)
+})
+
 test('ordinary markdown still renders', async () => {
   const output = await parse('# Title\n\n**bold** and <strong>html</strong>\n\n`code`')
   assert.match(output, /"h1"/)
@@ -52,13 +84,22 @@ test('MEDIA image previews survive the real Markdown security pipeline', async (
   assert.match(output, /"src":"\/api\/media\?path=%2Fopt%2Fdata%2Fcache%2Fscratch%2Fimages%2Ftest-image\.jpg"/)
 })
 
-test('web links open in a new tab; in-app and mailto links do not', async () => {
-  const output = await parse('[web](https://example.com/a?b=1) and [mail](mailto:x@y.z) and [rel](/docs)')
-  const link = (href: string) => output.slice(output.indexOf(`"href":"${href}"`))
+test('every off-origin link opens in a new tab; in-app, mailto and relative ones do not', async () => {
+  const output = await parse('[web](https://example.com/a?b=1) and [mail](mailto:x@y.z) and [rel](/docs) and [proto](//evil.example/x)')
+  // Each link's own props: the window ends before the next node.
+  const link = (href: string) => {
+    const start = output.indexOf(`"href":"${href}"`)
+    assert.ok(start >= 0, `${href} was dropped: ${output}`)
+    return output.slice(start, output.indexOf('}', start) + 1)
+  }
   assert.match(link('https://example.com/a?b=1'), /"target":"_blank","rel":"noopener noreferrer"/)
   assert.doesNotMatch(link('mailto:x@y.z'), /"target"/)
   assert.doesNotMatch(link('/docs'), /"target"/)
+  // Protocol-relative and backslash links are absolute, so the app must not navigate to them.
+  assert.match(link('//evil.example/x'), /"target":"_blank","rel":"noopener noreferrer"/)
+  assert.match(await parse('<a href="https:\\evil.example/y">x</a>'), /"target":"_blank"/)
   // Raw HTML links take the same treatment, and the URL policy still rejects script URLs.
   assert.match(await parse('<a href="http://example.com">x</a>'), /"target":"_blank"/)
+  assert.match(await parse('<a href="//evil.example">x</a>'), /"target":"_blank"/)
   assert.doesNotMatch(await parse('<a href="javascript:alert(1)">x</a>'), /"target"/)
 })

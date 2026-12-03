@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import { draftFromStore, draftKey, draftToStore } from '~~/shared/draft'
+import { draftFromStore, draftKey, draftWrite, staleDraftKeys } from '~~/shared/draft'
 
 /** Typing pause before a draft reaches `localStorage`. */
 export const DRAFT_SAVE_DELAY = 400
@@ -34,22 +34,34 @@ export function useDraft(id: string, text: Ref<string>) {
     const store = storage()
     if (!store) return
     try {
-      const value = draftToStore(text.value)
-      if (value === null) store.removeItem(key)
-      else store.setItem(key, value)
+      // A prompt over the cap is not worth half a restore; the last saved draft stays.
+      const plan = draftWrite(text.value)
+      if (plan.action === 'remove') store.removeItem(key)
+      else if (plan.action === 'store') store.setItem(key, plan.value)
     } catch {
       // A full quota must not break typing or sending.
     }
   }
 
   function schedule() {
+    const plan = draftWrite(text.value)
     // Emptying is written at once: a send navigates away inside the debounce window.
-    if (!draftToStore(text.value)) {
+    if (plan.action === 'remove') {
       write()
       return
     }
     if (timer) clearTimeout(timer)
-    timer = setTimeout(write, DRAFT_SAVE_DELAY)
+    timer = plan.action === 'store' ? setTimeout(write, DRAFT_SAVE_DELAY) : undefined
+  }
+
+  /** Drafts abandoned on other chats are dead weight long before this page loads. */
+  function prune(store: Storage) {
+    const entries: { key: string, value: string | null }[] = []
+    for (let index = 0; index < store.length; index++) {
+      const name = store.key(index)
+      if (name) entries.push({ key: name, value: store.getItem(name) })
+    }
+    for (const name of staleDraftKeys(entries, Date.now())) store.removeItem(name)
   }
 
   /** The text is sent or handed to another page: drop the stored copy until typing resumes. */
@@ -71,7 +83,9 @@ export function useDraft(id: string, text: Ref<string>) {
   onMounted(() => {
     let raw: string | null = null
     try {
-      raw = storage()?.getItem(key) ?? null
+      const store = storage()
+      raw = store?.getItem(key) ?? null
+      if (store) prune(store)
     } catch {
       // Unreadable storage means no draft, not a broken composer.
     }

@@ -199,7 +199,18 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function settleLostTurn() {
     if (!['submitted', 'streaming'].includes(status.value)) return
     // Its first event has not arrived: the agent has not started, so this is not a turn end.
-    if (!turnLive && turnArmedAt !== undefined && Date.now() - turnArmedAt < PRE_START_GRACE_MS) return
+    if (!turnLive && turnArmedAt !== undefined) {
+      const left = PRE_START_GRACE_MS - (Date.now() - turnArmedAt)
+      if (left > 0) {
+        // The idle report may have been the only one this turn ever sends: keep the deadline
+        // alive for the rest of the grace instead of latching the composer busy for good.
+        lostTurnTimer = setTimeout(() => {
+          lostTurnTimer = undefined
+          if (!disposed) settleLostTurn()
+        }, left)
+        return
+      }
+    }
     settleTurn()
     releaseTurnControls()
     void checkRecovery()
@@ -509,6 +520,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     clearTimeout(interruptTimer)
     clearTimeout(recoveryTimer)
     recoveryTimer = undefined
+    clearTimeout(lostTurnTimer)
+    lostTurnTimer = undefined
     clearAttachRetry()
     setSessionActivity(id, null)
   }

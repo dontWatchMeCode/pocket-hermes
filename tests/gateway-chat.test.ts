@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { calls, deferred, drain, harness, install, mountChat, sockets, storage, type FakeSocket } from './gateway-harness.ts'
+import { calls, deferred, drain, harness, install, loadConnection, mountChat, sockets, storage, vue, type FakeSocket } from './gateway-harness.ts'
 import { isStoredId } from '../shared/chat.ts'
 import { messageText } from '../shared/pending-prompt.ts'
 import type { HistoryPage } from '../shared/chat.ts'
@@ -25,6 +25,29 @@ function gateway(resume: (socket: FakeSocket, id: string | number) => unknown = 
 
 const declined = () => sockets.flatMap(socket => socket.sent.filter(frame => frame.error && frame.error.code !== -32601).map(frame => frame.id))
 const approval = (id: string, session: string) => ({ id, method: 'approval', params: { session_id: session, command: 'rm -rf build' } })
+
+/** The `?mock=1` route switch: the same chat with a toggleable `enabled`. */
+async function mountToggleChat() {
+  const connection = await loadConnection()
+  const { useGatewayChat } = await import(new URL(`../app/composables/useGatewayChat.ts?v=${harness.version}`, import.meta.url).href) as typeof import('../app/composables/useGatewayChat.ts')
+  const globals = globalThis as unknown as { onMounted: (run: () => void) => void }
+  const mounted: Array<() => void> = []
+  const restore = globals.onMounted
+  globals.onMounted = run => mounted.push(run)
+  const enabled = vue.ref(true)
+  const scope = vue.effectScope()
+  const chat = scope.run(() => useGatewayChat('saved', enabled))!
+  globals.onMounted = restore
+  for (const run of mounted) run()
+  return {
+    chat,
+    enabled,
+    dispose() {
+      scope.stop()
+      connection.suspendGateway()
+    }
+  }
+}
 
 beforeEach(() => {
   sockets.length = 0
@@ -1411,6 +1434,48 @@ test('an idle heartbeat before the turn starts does not settle the submit', asyn
   await drain()
   assert.equal(chat.status.value, 'submitted')
   assert.equal(reads, 1)
+})
+
+test('an idle report inside the pre-start grace still settles the submit past it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let reads = 0
+  harness.history = async () => {
+    reads++
+    return page([userRow('1', 'Go'), assistantRow('2', 'Finished')])
+  }
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  assert.equal(chat.status.value, 'submitted')
+  // The only idle report this turn gets: the first event never arrives.
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  await drain()
+  t.mock.timers.tick(2_000)
+  await drain()
+  assert.equal(chat.status.value, 'submitted')
+  t.mock.timers.tick(13_000)
+  await drain()
+  assert.equal(chat.status.value, 'ready')
+  assert.equal(calls('session.resume').length, 1)
+  assert.equal(reads, 2)
+})
+
+test('stopping the chat clears the lost-turn deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { chat, enabled, dispose } = await mountToggleChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  await drain()
+  enabled.value = false
+  await drain()
+  t.mock.timers.tick(2_000)
+  await drain()
+  // The mock toggle parks the rows without settling them: no stale deadline may settle them.
+  assert.equal(chat.status.value, 'streaming')
 })
 
 test('a failed resume retries attach on its own while the socket stays up', async (t) => {

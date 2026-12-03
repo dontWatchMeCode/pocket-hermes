@@ -1,5 +1,7 @@
 import type { HermesSession } from './hermes.ts'
 import { pinTarget, type PinRowIdentity } from '../../shared/pins.ts'
+import { pageOffset, pageSize, SESSION_PAGE_SIZE } from '../../shared/session-page.ts'
+import { isSessionId } from './session-id.ts'
 
 /**
  * A list row as the dashboard answers it. The lineage fields exist only on a gateway that
@@ -33,9 +35,6 @@ export interface SidebarResult {
   hasMore: boolean
 }
 
-/** The gateway caps `limit` at 100 (`web_routers/sessions.py`). */
-export const SIDEBAR_PAGE_SIZE = 100
-
 /** Detail reads for pins outside the loaded page, a few at a time. */
 const BACKFILL_CONCURRENCY = 4
 
@@ -62,7 +61,7 @@ export interface SidebarOptions {
   pins?: readonly string[]
   /** Rows to skip per source; the "Load more" cursor. */
   offset?: number
-  /** Rows per source, 1…{@link SIDEBAR_PAGE_SIZE}. */
+  /** Rows per source, 1…{@link SESSION_PAGE_SIZE}. */
   limit?: number
 }
 
@@ -76,9 +75,9 @@ export function toSidebarSession(row: HermesListRow): SidebarSession | null {
     updatedAt: (row.last_active ?? row.last_activity_at ?? row.started_at ?? 0) * 1000
   }
   const lineage = Array.isArray(row._lineage_ids)
-    ? row._lineage_ids.filter(id => typeof id === 'string' && id.length > 0)
+    ? row._lineage_ids.filter((id): id is string => isSessionId(id))
     : []
-  if (typeof row._lineage_root_id === 'string' && row._lineage_root_id) summary.root = row._lineage_root_id
+  if (typeof row._lineage_root_id === 'string' && isSessionId(row._lineage_root_id)) summary.root = row._lineage_root_id
   if (lineage.length > 0) summary.lineage = lineage
   return summary
 }
@@ -100,7 +99,7 @@ export function sourceHasMore(page: SessionListPage | undefined, offset: number)
   const rows = page?.sessions?.length ?? 0
   if (typeof page?.total === 'number') return offset + rows < page.total
   // No total: a full page means the window may continue.
-  return rows >= SIDEBAR_PAGE_SIZE
+  return rows >= SESSION_PAGE_SIZE
 }
 
 /** Pins whose chat is not in the loaded rows, by id or by any id of its lineage. */
@@ -127,7 +126,9 @@ async function backfillPin(reader: SidebarReader, pin: string): Promise<SidebarS
   if (!root) return null
   if (detail.end_reason !== 'compression') return root
 
-  const chain = await reader.lineage(pin).catch(() => null)
+  // Every id of the chain becomes a route and a path segment, so an unusable one is dropped
+  // rather than passed on to a dashboard read.
+  const chain = (await reader.lineage(pin).catch(() => null))?.filter(isSessionId)
   const tip = chain?.at(-1)
   if (!chain || chain.length < 2 || !tip) return root
   const tipDetail = await reader.detail(tip).catch(() => null)
@@ -144,9 +145,11 @@ async function backfillPin(reader: SidebarReader, pin: string): Promise<SidebarS
 
 /** The sidebar page: both source lists, pinned chats outside it, and whether more exist. */
 export async function sidebarSessions(options: SidebarOptions): Promise<SidebarResult> {
-  const { reader, pins = [] } = options
-  const offset = Math.max(0, Math.trunc(options.offset ?? 0))
-  const limit = Math.min(SIDEBAR_PAGE_SIZE, Math.max(1, Math.trunc(options.limit ?? SIDEBAR_PAGE_SIZE)))
+  const { reader } = options
+  const offset = pageOffset(options.offset)
+  const limit = pageSize(options.limit)
+  // An id that cannot name a chat cannot be read from the dashboard either.
+  const pins = (options.pins ?? []).filter(isSessionId)
   const pages = await Promise.all(LIST_SOURCES.map((source) => {
     return reader.list(`/api/sessions?limit=${limit}&offset=${offset}&order=recent&${source}`)
   }))
@@ -154,7 +157,16 @@ export async function sidebarSessions(options: SidebarOptions): Promise<SidebarR
   const sessions = mergeSidebarRows(pages)
   const backfilled = await mapLimited(uncoveredPins(pins, sessions), pin => backfillPin(reader, pin))
   for (const session of backfilled) {
-    if (session && !sessions.some(row => row.id === session.id)) sessions.push(session)
+    if (!session) continue
+    const existing = sessions.find(row => row.id === session.id)
+    // The page may already list the live tip without the projection fields: keep that row (it is
+    // the one rendered) and take the identity the chain revealed, so the pin shows as pinned.
+    if (existing) {
+      existing.root = session.root
+      if (session.lineage) existing.lineage = session.lineage
+      continue
+    }
+    sessions.push(session)
   }
 
   return {

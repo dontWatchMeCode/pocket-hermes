@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { moveVisiblePin, pinIdsFor, pinKey, pinTarget, pinnedEntries, reorderPins, replayPins } from '../shared/pins.ts'
+import { findSessionRow, moveVisiblePin, pinIdsFor, pinKey, pinTarget, pinnedEntries, reorderPins, replayPins } from '../shared/pins.ts'
 import { MAX_PIN_BODY_BYTES } from '../server/utils/body.ts'
-import { MAX_PINS, MAX_SESSION_ID_LENGTH } from '../server/utils/session-id.ts'
+import { isSessionId, MAX_PINS, MAX_SESSION_ID_LENGTH, SESSION_ID } from '../server/utils/session-id.ts'
 
 test('pending clicks replay over the confirmed list in order', () => {
   assert.deepEqual(replayPins(['a'], [{ id: 'b', pin: true }, { id: 'a', pin: false }]), ['b'])
@@ -79,6 +79,42 @@ test('unpinning removes every stored id that shows the row as pinned', () => {
   assert.deepEqual(pinIdsFor(compressed, ['root', 'tip', 'other']), ['root', 'tip'])
   assert.deepEqual(pinIdsFor(plain, ['plain']), ['plain'])
   assert.deepEqual(pinIdsFor(plain, ['root', 'other']), [])
+})
+
+test('a stored pin on a row that only reports its root still resolves', () => {
+  // A gateway that projects the root but not the lineage: `pinKey`/`pinIdsFor` key by the root,
+  // so a pin stored under it must land on the row instead of rendering as unpinned.
+  const rootOnly = { id: 'tip3', root: 'root3' }
+  assert.equal(pinTarget('root3', [rootOnly])?.id, 'tip3')
+  assert.deepEqual(pinIdsFor(rootOnly, ['root3']), ['root3'])
+  assert.deepEqual(pinnedEntries(['root3'], [rootOnly]).map(entry => entry.row.id), ['tip3'])
+  assert.deepEqual(pinTarget('root3', [{ id: 'tip3', lineage: ['root3', 'tip3'] }])?.id, 'tip3')
+})
+
+test('a route id resolves to the row that holds it, through its lineage', () => {
+  const rows = [plain, compressed]
+  assert.equal(findSessionRow('plain', rows)?.id, 'plain')
+  // A compressed chat is linked by any earlier id of its chain.
+  assert.equal(findSessionRow('middle', rows)?.id, 'tip')
+  assert.equal(findSessionRow('root', rows)?.id, 'tip')
+  assert.equal(findSessionRow('gone', rows), undefined)
+  assert.equal(findSessionRow(undefined, rows), undefined)
+})
+
+test('session ids that name a directory are rejected everywhere', () => {
+  // `.` and `..` survive `encodeURIComponent`, so a pin or route carrying one would make the
+  // dashboard read `GET /api/` or a parent path.
+  for (const id of ['.', '..', 'a..b', '..a', 'a..']) {
+    assert.equal(isSessionId(id), false, id)
+    assert.doesNotMatch(id, SESSION_ID)
+  }
+  for (const id of ['abc', 'ses_01J.abc:def-1', 'a.b']) {
+    assert.equal(isSessionId(id), true, id)
+    assert.match(id, SESSION_ID)
+  }
+  for (const value of ['', '../etc', 'a/b', 'x'.repeat(MAX_SESSION_ID_LENGTH + 1), 42, null, undefined]) {
+    assert.equal(isSessionId(value), false, String(value))
+  }
 })
 
 test('a reorder names the stored pin id, so a legacy pin survives a drag', () => {

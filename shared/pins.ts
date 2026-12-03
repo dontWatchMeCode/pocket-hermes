@@ -16,15 +16,26 @@ export function pinKey(row: PinRowIdentity): string {
   return row.root ?? row.id
 }
 
-/** The row a stored pin names: its own id, or the row whose lineage holds that id. */
+/**
+ * The row a stored id names: its own id, its lineage root, or any id inside its lineage. Pins
+ * key by the root, so a row that reports only `root` must resolve too.
+ */
 export function pinTarget<T extends PinRowIdentity>(pin: string, rows: readonly T[]): T | undefined {
   for (const row of rows) {
-    if (row.id === pin) return row
+    if (row.id === pin || row.root === pin) return row
   }
   for (const row of rows) {
     if (row.lineage?.includes(pin)) return row
   }
   return undefined
+}
+
+/**
+ * The row a route id names, for the sidebar highlight and the chat title: a compressed chat is
+ * linked by its live tip as well as by any older id of the chain.
+ */
+export function findSessionRow<T extends PinRowIdentity>(id: string | undefined, rows: readonly T[]): T | undefined {
+  return id ? pinTarget(id, rows) : undefined
 }
 
 /**

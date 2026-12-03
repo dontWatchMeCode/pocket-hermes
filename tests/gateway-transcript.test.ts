@@ -137,3 +137,21 @@ test('a completion after a steer does not repeat the reply above it', () => {
   const extended = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Done. And filed.', status: 'interrupted' } })
   assert.deepEqual(texts(extended), ['Go', 'Done. And filed.', 'also docs'])
 })
+
+test('a completion restates a segment a steer split only once', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Part one.' } })
+  state = steerTurn(state, 'k', 'also docs')
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: ' Part two.' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Part one. Part two.' } })
+  assert.deepEqual(texts(state).map(text => text.trim()), ['Go', 'Part one.', 'also docs', 'Part two.'])
+  assert.equal(state.status, 'ready')
+})
+
+test('without a steer the whole segment lands in its one bubble', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Part one.' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: ' Part two.' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Part one. Part two.' } })
+  assert.deepEqual(texts(state), ['Go', 'Part one. Part two.'])
+})

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HermesListRow, SessionListPage, SidebarReader } from '../server/utils/session-list.ts'
 import { sidebarSessions, toSidebarSession } from '../server/utils/session-list.ts'
+import { pinTarget } from '../shared/pins.ts'
+import { SESSION_PAGE_SIZE } from '../shared/session-page.ts'
 
 function row(id: string, overrides: Partial<HermesListRow> = {}): HermesListRow {
   return { id, title: null, source: 'gui', message_count: 0, last_active: null, started_at: 1, ...overrides }
@@ -185,4 +187,65 @@ test('a pin whose chat is gone is dropped instead of failing the list', async ()
   })
   const { sessions } = await sidebarSessions({ reader: read, pins: ['deleted'] })
   assert.deepEqual(sessions.map(session => session.id), ['kept'])
+})
+
+test('a backfilled pin merges its lineage onto a tip row the page already lists', async () => {
+  // The page lists the live tip without the projection fields; the pin sits on the sealed root.
+  // Pushing a second copy of the tip would list one conversation twice, and dropping the
+  // identity would leave the pin looking unpinned.
+  const { reader: read } = reader({
+    chats: { sessions: [row('tip', { title: 'Loaded tip', last_active: 2 })] },
+    details: {
+      root: row('root', { title: 'Pinned chat', last_active: 1, end_reason: 'compression' }),
+      tip: row('tip', { title: 'Loaded tip', last_active: 9 })
+    },
+    chains: { root: ['root', 'middle', 'tip'] }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['root'] })
+  assert.equal(sessions.length, 1)
+  assert.equal(sessions[0]?.title, 'Loaded tip')
+  assert.equal(sessions[0]?.root, 'root')
+  assert.deepEqual(sessions[0]?.lineage, ['root', 'middle', 'tip'])
+  assert.equal(pinTarget('root', sessions)?.id, 'tip')
+})
+
+test('pin ids that name a directory are never read from the dashboard', async () => {
+  // `.` and `..` survive encodeURIComponent, so reading one would hit `GET /api/` or a parent.
+  const { reader: read, calls } = reader({
+    chats: { sessions: [row('kept')], total: 1 },
+    details: { kept2: row('kept2', { last_active: 1 }) }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['.', '..', 'a..b', 'kept2'] })
+  assert.deepEqual(calls.detail, ['kept2'])
+  assert.deepEqual(sessions.map(session => session.id), ['kept', 'kept2'])
+})
+
+test('invalid ids in a reported lineage are dropped, so no path is built from them', async () => {
+  const { reader: read, calls } = reader({
+    details: {
+      root: row('root', { title: 'Pinned chat', last_active: 1, end_reason: 'compression' }),
+      tip: row('tip', { title: 'Pinned chat', last_active: 9 })
+    },
+    chains: { root: ['root', 'mid..dle', 'tip'] }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['root'] })
+  assert.deepEqual(calls.detail, ['root', 'tip'])
+  assert.deepEqual(sessions, [{
+    id: 'tip',
+    title: 'Pinned chat',
+    updatedAt: 9000,
+    root: 'root',
+    lineage: ['root', 'tip']
+  }])
+})
+
+test('one page size bounds every list read, however the caller asks', async () => {
+  assert.equal(SESSION_PAGE_SIZE, 100)
+  const { reader: read, calls } = reader({ chats: { sessions: [row('chat')] }, cron: { sessions: [] } })
+  await sidebarSessions({ reader: read, limit: 10_000 })
+  assert.match(calls.list[0]!, /limit=100&/)
+  await sidebarSessions({ reader: read, limit: 0 })
+  assert.match(calls.list[2]!, /limit=1&/)
+  await sidebarSessions({ reader: read, limit: Number.NaN, offset: -5 })
+  assert.match(calls.list[4]!, /limit=100&offset=0&/)
 })

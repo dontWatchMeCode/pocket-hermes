@@ -34,6 +34,8 @@ export default defineMarkdownComponent({
     markdownExternalLinks,
     mediaImagePlugin,
     shiki({
+      // Last on purpose: it adds the `shiki` classes and token styles after the prop filter
+      // has stripped author-supplied `class`/`style` from the same nodes.
       // Comark still registers its own defaults (vue, tsx, svelte, javascript, typescript,
       // bash/shell, json, yaml, astro, and `md`/`markdown` via its `mdc` language) when
       // `languages` is set; these are the extras it does not carry.

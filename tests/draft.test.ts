@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DRAFT_KEY_PREFIX, DRAFT_MAX_CHARS, draftFromStore, draftKey, draftToStore, NEW_DRAFT_ID } from '../shared/draft.ts'
+import {
+  DRAFT_KEY_PREFIX,
+  DRAFT_MAX_AGE_MS,
+  DRAFT_MAX_CHARS,
+  draftFromStore,
+  draftKey,
+  draftWrite,
+  NEW_DRAFT_ID,
+  staleDraftKeys
+} from '../shared/draft.ts'
 
 test('drafts are keyed per chat, with one fixed key for the start page', () => {
   assert.equal(draftKey('8f14e45f-ceea-467f-a1d3-9e3f6d2c1b7a'), `${DRAFT_KEY_PREFIX}8f14e45f-ceea-467f-a1d3-9e3f6d2c1b7a`)
@@ -8,25 +17,49 @@ test('drafts are keyed per chat, with one fixed key for the start page', () => {
   assert.notEqual(draftKey('a'), draftKey('b'))
 })
 
-test('only text worth restoring is stored, byte for byte', () => {
-  assert.equal(draftToStore('hello'), 'hello')
+test('text worth restoring is stored with its timestamp, byte for byte', () => {
+  assert.deepEqual(draftWrite('hello', 1000), { action: 'store', value: '{"text":"hello","at":1000}' })
   // Leading spaces and newlines matter: a slash command only counts at column 0.
-  assert.equal(draftToStore('  hi\n'), '  hi\n')
-  assert.equal(draftToStore(''), null)
-  assert.equal(draftToStore(' \n\t '), null)
+  assert.deepEqual(draftWrite('  hi\n', 2000), { action: 'store', value: '{"text":"  hi\\n","at":2000}' })
+  assert.deepEqual(draftWrite('', 1000), { action: 'remove' })
+  assert.deepEqual(draftWrite(' \n\t ', 1000), { action: 'remove' })
 })
 
-test('a draft longer than the cap is left unsaved instead of truncated', () => {
+test('a draft longer than the cap leaves the last saved copy alone instead of clearing it', () => {
   const atCap = 'x'.repeat(DRAFT_MAX_CHARS)
-  assert.equal(draftToStore(atCap), atCap)
-  assert.equal(draftToStore(`${atCap}x`), null)
+  assert.equal(draftWrite(atCap, 1000).action, 'store')
+  // Removing here would delete the only good copy the moment the user pastes too much.
+  assert.deepEqual(draftWrite(`${atCap}x`, 1000), { action: 'keep' })
 })
 
-test('stored values come back unchanged, and junk comes back empty', () => {
-  assert.equal(draftFromStore('line one\nline two'), 'line one\nline two')
-  assert.equal(draftFromStore('  '), '')
-  assert.equal(draftFromStore(''), '')
-  assert.equal(draftFromStore(null), '')
-  assert.equal(draftFromStore(undefined), '')
-  assert.equal(draftFromStore('x'.repeat(DRAFT_MAX_CHARS + 1)), '')
+test('stored drafts come back unchanged until they age out', () => {
+  const value = JSON.stringify({ text: 'line one\nline two', at: 1_000 })
+  assert.equal(draftFromStore(value, 1_000), 'line one\nline two')
+  assert.equal(draftFromStore(value, 1_000 + DRAFT_MAX_AGE_MS), 'line one\nline two')
+  assert.equal(draftFromStore(value, 1_000 + DRAFT_MAX_AGE_MS + 1), '')
+})
+
+test('unreadable, blank or oversized stored values restore as empty', () => {
+  const now = 10_000
+  assert.equal(draftFromStore('plain text from an older build', now), '')
+  assert.equal(draftFromStore('{"text":"  ","at":1}', now), '')
+  assert.equal(draftFromStore('{"text":"x","at":"1"}', now), '')
+  assert.equal(draftFromStore('{"text":1,"at":1}', now), '')
+  assert.equal(draftFromStore('{}', now), '')
+  assert.equal(draftFromStore('null', now), '')
+  assert.equal(draftFromStore(null, now), '')
+  assert.equal(draftFromStore(undefined, now), '')
+  assert.equal(draftFromStore('', now), '')
+  assert.equal(draftFromStore(JSON.stringify({ text: 'x'.repeat(DRAFT_MAX_CHARS + 1), at: now }), now), '')
+})
+
+test('only stale or unreadable draft entries are pruned', () => {
+  const now = 10 * DRAFT_MAX_AGE_MS
+  const entries = [
+    { key: draftKey('fresh'), value: JSON.stringify({ text: 'a', at: now }) },
+    { key: draftKey('old'), value: JSON.stringify({ text: 'b', at: 0 }) },
+    { key: draftKey('junk'), value: 'plain text from an older build' },
+    { key: 'another-app:setting', value: 'keep me' }
+  ]
+  assert.deepEqual(staleDraftKeys(entries, now), [draftKey('old'), draftKey('junk')])
 })

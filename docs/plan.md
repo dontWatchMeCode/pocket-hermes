@@ -94,7 +94,9 @@ newer recovery races are harness-tested only):
   trigger is labelled "Chat info" ("Chat info (mock chat)" while mock) and takes focus back
   after the toggle remounts the page; the flag is dropped if that navigation fails.
 - Attachments: the attach button, a paste or a drop queues up to four files (16 MiB each) as
-  chips with an image thumbnail (or a file icon), size and a remove button. The start page
+  chips with an image thumbnail (or a file icon), size and a remove button. A plain-text paste
+  over 3,000 characters becomes a `.txt` chip unless its UTF-8 size is over the 16 MiB limit,
+  in which case it stays in the field as an ordinary paste. The start page
   takes the same chips and hands them, with the typed text, to the new chat once its history
   is applied; if navigation does not land there, the chips come back on the start page. Bytes
   stay in the browser until send; Nitro then stages the file under the dashboard's managed
@@ -132,7 +134,10 @@ newer recovery races are harness-tested only):
   shown in the transcript until the gateway accepts it: a `queued`/`redirected` answer inserts
   the steer under what has streamed, marked "Steer", and the reply continues in a new bubble
   below it, while a running tool still finishes in the bubble above — unless the runtime or the
-  turn changed meanwhile, which reports the acceptance instead. While the answer is pending the
+  turn changed meanwhile, which reports the acceptance instead. A completion after a steer is
+  the final segment, so only the part the steer split off is written below it: the text above the
+  steer is not repeated, and nothing is written when the bubble below already reads as that part.
+ While the answer is pending the
   Send button spins and no other line can be sent (local commands excepted); typing and Stop stay
   available. A refused steer (`rejected`/`voice_stopped`, an
   undelivered-correction reason, or a JSON-RPC error with a code) puts nothing in the transcript and returns
@@ -153,7 +158,11 @@ newer recovery races are harness-tested only):
   session: the new-chat composer on `/` still sends plain text (it has no attached session yet).
 - Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
-  small prop filter that drops `as`, `style`, `srcset` and `poster`.
+  prop filter that drops `as`, `class`, `id`, `style`, `tabindex`, `autofocus`, `ping`, `srcset`
+  and `poster` — a reply cannot borrow the app's Tailwind classes to draw its own overlay.
+  Shiki runs after that filter, so fence highlighting and token colours still land. Any
+  `http(s)` link resolves against a placeholder origin and opens in a new tab with
+  `noopener noreferrer`, which also covers protocol-relative `//host` and `https:\host` forms.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
   Running delegates appear as a count above the composer and beside the sidebar title, polled
   with `subagent.list` for the open chat and for chats that are not idle, on the runtimes Hermes
@@ -238,7 +247,8 @@ newer recovery races are harness-tested only):
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
   one more run if that attach went stale or failed, so a chat cannot wedge on a stale attach
   and a cold connect resumes once. Releasing the runtime (disconnect, reclaim, stop) also drops
-  the Stop deadline, which is generation-guarded, so it cannot settle a resumed turn. A refused
+  the Stop and lost-turn deadlines, which are generation-guarded, so neither can settle a resumed
+  turn. A refused
   send puts the text back in the composer with the picked files; a definitive JSON-RPC refusal
   drops the optimistic row instead of claiming the turn is unconfirmed. The pending prompt is
   `{ id, text, attachments }` and is consumed only by its own chat.
@@ -262,8 +272,9 @@ newer recovery races are harness-tested only):
 - A `session.info` heartbeat with `running: false` is the turn end when `message.complete` was
   lost. A turn the backend proved live (a start, a delta or a running heartbeat) settles on it
   2 s later unless a turn frame arrives first (the report often precedes the terminal event), and saved history is repaired in place, without a resume; a submit whose first event has not
-  arrived waits out a 15 s pre-start grace (an armed turn that never goes live still settles past
-  it), and a heartbeat for a session that was never busy changes nothing. While recovering, the
+  arrived waits out a 15 s pre-start grace: that idle report re-arms the deadline to the grace's
+  end instead of settling early or being dropped (an armed turn that never goes live still settles
+  past it), and a heartbeat for a session that was never busy changes nothing. While recovering, the
   same idle heartbeat takes the full attach path. That settle drops the approval and clarify cards
   the turn parked, and so does an `error` for this session; approvals whose kind is `access` or
   `network` stay, because the sandbox, not the turn, waits on them.
@@ -552,7 +563,11 @@ scope 3 (UI) are not started and not certified.
   block children of list items, so a reply reads as conversation; code blocks keep Nuxt UI's
   own padding.
   The composer shares the lane
-  with a rounded field, and the new-chat page centres its composer under the prompt.
+  with a rounded field, and the new-chat page centres its composer under the prompt. Typing is
+  saved per chat in `localStorage` (the start page has its own key) a pause after it stops,
+  restored on return, and removed once the text is sent; a prompt over 100k characters keeps
+  the last saved draft instead of replacing or truncating it, and a draft untouched for a week
+  is discarded on the next read (a mount prunes the other stale keys in one pass).
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
 - `pnpm test` covers history mapping, raw-bound
@@ -562,9 +577,12 @@ scope 3 (UI) are not started and not certified.
   the regression set — UUID fallback without `randomUUID`, segment offsets and gap errors,
   resume segment sealing, activity overrides, empty deltas (`tests/regressions.test.ts`, 11),
   clarify progress plus the shared session-id/pin grammar (`tests/clarify.test.ts`), the markdown
-  sanitizer run against the real parser plus a MEDIA preview through that same security pipeline
+  sanitizer run against the real parser (overlay classes, ids, off-origin link forms and a
+  Shiki-highlighted fence) plus a MEDIA preview through that same security pipeline
   (`tests/markdown.test.ts`), attachment limits (decoded bytes, names, prompt refs and the proxy
-  schema; `tests/attachments.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
+  schema; `tests/attachments.test.ts`), the draft store — timestamps, expiry, over-cap keeps the
+  last copy, stale-key pruning (`tests/draft.test.ts`) — and the large-paste threshold including
+  the attachment byte limit (`tests/large-paste.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
   schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
   sidebar contract — filters, dedupe, compression lineage, pin backfill and paging (12,
   `tests/session-list.test.ts`) plus pin keying, migration and reorder (11,
@@ -576,7 +594,7 @@ scope 3 (UI) are not started and not certified.
   chat presentation layer (`tests/chat-presentation.test.ts`), including a group that keeps its
   id while an older page joins its front and distinct ids for several kept groups in one turn.
   `tests/gateway-harness.ts` runs the real chat and connection composables over a scripted
-  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (83) covers cold
+  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (85) covers cold
   attach, reconnect and reattach, held/shown request ownership, pending-prompt recovery, Stop
   generations, the history timeout, unique live ids, an idle history outage that stays
   sendable/retryable, received-reply proof priority/one-to-one/replay identity, proof after an

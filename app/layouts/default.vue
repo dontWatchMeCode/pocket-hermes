@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { resumeGateway, suspendGateway } from '~/composables/useGatewayConnection'
+import { findSessionRow } from '~~/shared/pins'
 
 const { sessions, groups, error: sessionsError, pending: sessionsPending, hasMore, loadMore, refresh } = useSessions()
 const { loaded: pinsLoaded } = usePins()
@@ -10,12 +11,7 @@ const drawerOpen = ref(false)
 
 const routeId = computed(() => (route.params.id as string | undefined))
 /** A route id can be any id of a compression chain; the row it belongs to is the live tip. */
-const routeRow = computed(() => {
-  const id = routeId.value
-  if (!id) return undefined
-  return sessions.value.find(session => session.id === id)
-    ?? sessions.value.find(session => session.lineage?.includes(id))
-})
+const routeRow = computed(() => findSessionRow(routeId.value, sessions.value))
 const activeId = computed(() => routeRow.value?.id ?? routeId.value)
 const mock = computed(() => route.query.mock === '1')
 const currentTitle = computed(() => {

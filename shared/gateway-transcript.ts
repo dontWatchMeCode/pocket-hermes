@@ -1,5 +1,6 @@
 import type { GatewayEvent } from '../third_party/hermes/gateway-events.ts'
 import { isStoredId, toolFailed, type ChatMessage, type ChatStatus, type ToolActivity } from './chat.ts'
+import { oneLine } from './chat-presentation.ts'
 import { randomId } from './ids.ts'
 
 export interface TranscriptState {
@@ -22,9 +23,8 @@ export function transcriptState(messages: ChatMessage[] = []): TranscriptState {
 type TextPart = Extract<ChatMessage['parts'][number], { type: 'text' }>
 
 /** Streaming reflows whitespace, so comparisons use what the reader sees, not raw bytes. */
-const normalizeWs = (value: string) => value.replace(/\s+/g, ' ').trim()
 const textParts = (message: ChatMessage) => message.parts.filter((part): part is TextPart => part.type === 'text')
-const textOf = (message: ChatMessage) => normalizeWs(textParts(message).map(part => part.text).join(''))
+const textOf = (message: ChatMessage) => oneLine(textParts(message).map(part => part.text).join(''))
 
 export function isTurnActivity(event: GatewayEvent): boolean {
   return ['message.start', 'message.delta', 'message.interim', 'message.complete',
@@ -127,8 +127,8 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     const message = reply()
     const last = message && textParts(message).at(-1)
     if (message && last) {
-      const final = normalizeWs(value)
-      const shown = normalizeWs(last.text)
+      const final = oneLine(value)
+      const shown = oneLine(last.text)
       // A cumulative final for the whole bubble is already on screen.
       if (textOf(message) === final) return
       if (shown && shown === final) return
@@ -138,6 +138,24 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       }
     }
     const target = next.messages.find(item => item.id === next.activeId) ?? assistant()
+    // A steer closed the bubble mid-segment, so the final restates what is now above the
+    // steer: only the part the steer split off is new below it.
+    const split = steeredPart(next, target)
+    const rest = split && segmentRest(split.text, value)
+    if (rest !== undefined) {
+      const extra = oneLine(rest)
+      const shown = textOf(target)
+      // Nothing remains, or the split segment already reads as its final below the steer.
+      if (!extra || extra === shown || (shown && !extra.startsWith(shown))) return
+      if (shown) {
+        const tail = textParts(target).at(-1)
+        if (tail && target.parts.at(-1) === tail) withText(target, tail, tail.text + extra.slice(shown.length))
+        else write(target, [...target.parts, { type: 'text', text: extra.slice(shown.length), state: 'done' }])
+        return
+      }
+      write(target, [...target.parts, { type: 'text', text: rest, state: 'done' }])
+      return
+    }
     const tail = target.parts.at(-1)
     const part: TextPart = { type: 'text', text: value, state: 'done' }
     const parts = !next.sealed && tail?.type === 'text' ? [...target.parts.slice(0, -1), part] : [...target.parts, part]
@@ -160,7 +178,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       write(message, [...message.parts, { type: 'text', text: value, state: 'done' }])
       return
     }
-    const final = normalizeWs(value)
+    const final = oneLine(value)
     if (!final || textOf(message).includes(final)) return
     const tail = parts.at(-1)!
     const raw = parts.map(part => part.text).join('')
@@ -198,7 +216,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         // the same sealed segment, not a second one.
         const message = next.messages.find(item => item.id === next.activeId)
         const last = message && textParts(message).at(-1)
-        if (!last || normalizeWs(last.text) !== normalizeWs(payload.text)) text('text', payload.text)
+        if (!last || oneLine(last.text) !== oneLine(payload.text)) text('text', payload.text)
       }
       next.sealed = true
       break
@@ -259,7 +277,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
         const shown = reply()
         // The backend says every word is already on screen; a bubble that missed the deltas
         // (reconnect) still has to take the text.
-        const reused = payload.response_reused === true && shown !== undefined && textOf(shown).includes(normalizeWs(text))
+        const reused = payload.response_reused === true && shown !== undefined && textOf(shown).includes(oneLine(text))
         if (!reused) {
           if (status === 'interrupted' || partial) extendRetained(text)
           else settleFinal(text)
@@ -328,6 +346,29 @@ function streamedBeforeSteer(state: TranscriptState, text: string) {
   if (last === state.messages.length - 1 || message?.role !== 'assistant') return false
   const part = message.parts.findLast(part => part.type === 'text')
   return part?.type === 'text' && part.text === text
+}
+
+/** The text part the steer rows now separate from `target`: the first half of the split segment. */
+function steeredPart(state: TranscriptState, target: ChatMessage) {
+  let at = state.messages.indexOf(target) - 1
+  if (at < 0) return
+  let steered = false
+  while (at >= 0 && isSteerRow(state.messages[at]!)) {
+    steered = true
+    at--
+  }
+  const above = steered ? state.messages[at] : undefined
+  if (!above || above.role !== 'assistant') return
+  return textParts(above).at(-1)
+}
+
+/** What a final leaves of a segment the reader already sees above a steer. */
+function segmentRest(shown: string, value: string) {
+  if (!shown) return
+  if (value.startsWith(shown)) return value.slice(shown.length)
+  const prefix = oneLine(shown)
+  const final = oneLine(value)
+  return prefix && final.startsWith(prefix) ? final.slice(prefix.length) : undefined
 }
 
 /**

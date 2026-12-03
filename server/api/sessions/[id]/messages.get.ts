@@ -1,7 +1,7 @@
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')
-  if (!id) {
-    throw createError({ statusCode: 400, statusMessage: 'Missing session id' })
+  if (!id || !isSessionId(id)) {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid session id' })
   }
 
   const rawOffset = getQuery(event).offset ?? '0'

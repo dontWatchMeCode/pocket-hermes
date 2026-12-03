@@ -7,23 +7,52 @@ export const markdownSecurityOptions = {
   allowedProtocols: ['http', 'https', 'mailto']
 }
 
-// Attributes model output never needs: `as` picks any registered component, the rest allow
-// UI redress or unexpectedly large/remote media.
-const DROPPED_PROPS = new Set(['as', 'style', 'srcset', 'poster', 'to', 'url', 'favicon', 'action', 'formaction'])
+// Attributes model output never needs: `as` picks any registered component, `class` borrows
+// app styles (a `fixed inset-0` div is a full-screen fake overlay), `id` can be a CSS/DOM
+// target, and the rest allow focus stealing, UI redress or unexpectedly large/remote media.
+// Highlighter classes are added by the Shiki plugin after this pass, so fences keep theirs.
+const DROPPED_PROPS = new Set([
+  'as',
+  'class',
+  'classname',
+  'id',
+  'style',
+  'tabindex',
+  'autofocus',
+  'ping',
+  'srcset',
+  'poster',
+  'to',
+  'url',
+  'favicon',
+  'action',
+  'formaction'
+])
 
-function strip(nodes: unknown[]) {
+type Props = Record<string, unknown>
+
+/** Depth-first visit of every element's tag name and props; text nodes are skipped. */
+function walk(nodes: unknown[], visit: (tag: string, props: Props) => void) {
   for (const node of nodes) {
     if (!Array.isArray(node)) continue
     const props = node[1]
-    if (props && typeof props === 'object' && !Array.isArray(props)) {
-      const record = props as Record<string, unknown>
-      for (const key of Object.keys(record)) {
-        // `:style`/`v-bind:style` reach the renderer as `style`; normalise before filtering.
-        const name = key.replace(/^(:|v-bind:)/, '').toLowerCase()
-        if (DROPPED_PROPS.has(name)) record[key] = undefined
-      }
+    if (typeof node[0] === 'string' && props && typeof props === 'object' && !Array.isArray(props)) {
+      visit(node[0].toLowerCase(), props as Props)
     }
-    strip(node.slice(2))
+    walk(node.slice(2), visit)
+  }
+}
+
+/** `:style`, `@click` and `v-bind:style` reach the DOM as `style` and `onclick`. */
+function attributeName(key: string): string {
+  const bare = key.replace(/^(:|@|v-bind:|v-on:)/, '').toLowerCase()
+  return /^(@|v-on:)/.test(key) ? `on${bare}` : bare
+}
+
+function dropProps(_tag: string, props: Props) {
+  for (const key of Object.keys(props)) {
+    const name = attributeName(key)
+    if (DROPPED_PROPS.has(name) || name.startsWith('on')) props[key] = undefined
   }
 }
 
@@ -31,11 +60,22 @@ function strip(nodes: unknown[]) {
 export const markdownPropFilter = {
   name: 'markdown-prop-filter',
   post(state: { tree: { nodes: unknown[] } }) {
-    strip(state.tree.nodes)
+    walk(state.tree.nodes, dropProps)
   }
 }
 
-const WEB_URL = /^https?:\/\//i
+/** The origin in-app links resolve against: any other origin is an external site. */
+const APP_ORIGIN = 'https://app.invalid'
+
+/**
+ * Browsers read `\` as `/` in an absolute URL and tolerate one slash or none after the
+ * scheme, so `https:\host` and `https:host` both open `https://host`. Resolve them that way.
+ */
+function absoluteHref(href: string): string {
+  const clean = href.trim().replace(/\\/g, '/')
+  const scheme = /^(https?):(?!\/\/)/i.exec(clean)
+  return scheme ? `${scheme[1]}://${clean.slice(scheme[0].length).replace(/^\/+/, '')}` : clean
+}
 
 /**
  * A chat answer is not a page: following a web link in place would replace the conversation
@@ -43,27 +83,24 @@ const WEB_URL = /^https?:\/\//i
  * cut as well, so the new document cannot reach back into the app. In-app and mailto links
  * keep their normal behaviour.
  */
-function openInNewTab(nodes: unknown[]) {
-  for (const node of nodes) {
-    if (!Array.isArray(node)) continue
-    if (typeof node[0] === 'string' && node[0].toLowerCase() === 'a') {
-      const props = node[1]
-      if (props && typeof props === 'object' && !Array.isArray(props)) {
-        const record = props as Record<string, unknown>
-        if (typeof record.href === 'string' && WEB_URL.test(record.href.trim())) {
-          record.target = '_blank'
-          record.rel = 'noopener noreferrer'
-        }
-      }
-    }
-    openInNewTab(node.slice(2))
+function externalLink(tag: string, props: Props) {
+  if (tag !== 'a' || typeof props.href !== 'string') return
+  let url: URL
+  try {
+    url = new URL(absoluteHref(props.href), APP_ORIGIN)
+  } catch {
+    return
   }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+  if (url.origin === APP_ORIGIN) return
+  props.target = '_blank'
+  props.rel = 'noopener noreferrer'
 }
 
 /** Pairs with `security()`: the URL policy still decides which links survive. */
 export const markdownExternalLinks = {
   name: 'markdown-external-links',
   post(state: { tree: { nodes: unknown[] } }) {
-    openInNewTab(state.tree.nodes)
+    walk(state.tree.nodes, externalLink)
   }
 }
