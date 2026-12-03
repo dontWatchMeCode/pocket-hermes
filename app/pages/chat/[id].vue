@@ -20,12 +20,12 @@ const route = useRoute()
 const id = route.params.id as string
 const mock = computed(() => route.query.mock === '1')
 const readonly = useReadOnly()
-const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
+const pending = useStartDraft()
 const input = ref('')
 const composer = ref<{ setCaret: (position: number) => void, focus: () => void } | null>(null)
 const caret = ref(0)
 const commandOutput = ref<{ name: string, text: string } | null>(null)
-const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments } = useChatAttachments()
+const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, clear: clearAttachments, adopt: adoptAttachments } = useChatAttachments()
 
 async function dropAttachment(id: string) {
   const item = attachments.value.find(entry => entry.id === id)
@@ -481,9 +481,10 @@ function submit() {
 // included), but only once the resume snapshot is applied: `attached` alone is too early.
 watch(ready, (value) => {
   const draft = pending.value
-  if (!value || mock.value || draft.id !== id || !draft.text) return
-  pending.value = { id: null, text: '' }
+  if (!value || mock.value || draft.id !== id || (!draft.text && !draft.attachments.length)) return
+  pending.value = emptyStartDraft()
   input.value = draft.text
+  adoptAttachments(draft.attachments)
   submit()
 }, { immediate: true })
 

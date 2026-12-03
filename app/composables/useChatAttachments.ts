@@ -1,5 +1,6 @@
 import type { AttachmentKind } from '~~/shared/attachments'
 import { attachmentKind, attachmentRejectReason, sanitizeAttachmentName } from '~~/shared/attachments'
+import { randomId } from '~~/shared/ids'
 
 export interface ComposerAttachment {
   id: string
@@ -24,7 +25,6 @@ export interface ComposerAttachment {
 export function useChatAttachments() {
   const items = shallowRef<ComposerAttachment[]>([])
   const error = ref('')
-  let sequence = 0
 
   function release(item: ComposerAttachment) {
     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
@@ -41,7 +41,8 @@ export function useChatAttachments() {
       }
       const kind = attachmentKind(file.type)
       next.push({
-        id: `attachment-${++sequence}`,
+        // Unique across instances: chips move from the start page into the chat page.
+        id: randomId(),
         file,
         name: sanitizeAttachmentName(file.name || 'attachment'),
         size: file.size,
@@ -66,7 +67,21 @@ export function useChatAttachments() {
     error.value = ''
   }
 
+  /** Hand the chips to another owner; their previews stay alive past this unmount. */
+  function take() {
+    const taken = items.value
+    items.value = []
+    error.value = ''
+    return taken
+  }
+
+  /** Receive chips handed over by `take`. */
+  function adopt(list: ComposerAttachment[]) {
+    // Plain objects again: they passed through `useState`, which proxies them.
+    items.value = [...items.value, ...list.map(item => toRaw(item))]
+  }
+
   onBeforeUnmount(clear)
 
-  return { items, error, add, remove, clear }
+  return { items, error, add, remove, clear, take, adopt }
 }

@@ -7,7 +7,8 @@ import { useReadOnly } from '~/composables/useReadOnly'
 
 const input = ref('')
 const composer = ref<{ setCaret: (position: number) => void } | null>(null)
-const pending = useState<{ id: string | null, text: string }>('pendingPrompt', () => ({ id: null, text: '' }))
+const pending = useStartDraft()
+const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, take: takeAttachments } = useChatAttachments()
 const creating = ref(false)
 const readonly = useReadOnly()
 const error = ref('')
@@ -35,7 +36,7 @@ function applySuggestion(position?: number) {
 
 async function submit() {
   const text = input.value.trim()
-  if (!text || creating.value || readonly.value) return
+  if ((!text && !attachments.value.length) || creating.value || readonly.value) return
   closeSuggestions()
   // Already on a fresh conversation: nothing to create.
   if (['new', 'clear', 'reset'].includes(parseSlashCommand(text)?.name ?? '')) {
@@ -51,7 +52,7 @@ async function submit() {
       source: 'gui', close_on_disconnect: false, idempotency_key: requestId
     })
     if (!result.stored_session_id) throw new Error('Gateway returned no stored session id')
-    pending.value = { id: result.stored_session_id, text }
+    pending.value = { id: result.stored_session_id, text, attachments: takeAttachments() }
     await refreshNuxtData('sessions')
     await navigateTo(`/chat/${result.stored_session_id}`)
   } catch {
@@ -80,6 +81,8 @@ async function submit() {
           :sending="creating"
           :disabled="readonly"
           :placeholder="readonly ? 'Read-only mode — sending is disabled' : 'Ask Hermes anything…'"
+          :attachments="attachments"
+          :can-attach="!readonly"
           :suggestions="suggestions"
           :suggestion-index="suggestionIndex"
           :suggestions-open="suggestionsOpen"
@@ -90,10 +93,12 @@ async function submit() {
           @suggest-pick="applySuggestion"
           @suggest-close="closeSuggestions"
           @submit="submit"
+          @add-files="addAttachments"
+          @remove-attachment="removeAttachment"
         />
       </div>
-      <p v-if="error" class="px-4 pt-3 text-center text-sm text-(--ui-error)" role="alert">
-        {{ error }}
+      <p v-if="error || attachmentError" class="px-4 pt-3 text-center text-sm text-(--ui-error)" role="alert">
+        {{ error || attachmentError }}
       </p>
     </div>
   </div>
