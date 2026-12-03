@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { drain, FakeSocket, greetingSocket, install, loadConnection, sockets } from './gateway-harness.ts'
+import { calls, drain, FakeSocket, greetingSocket, harness, install, loadConnection, sockets } from './gateway-harness.ts'
 
 /** Each dial takes the next scripted socket; once they run out, every dial greets. */
 let script: Array<() => FakeSocket> = []
 install(() => (script.shift() ?? greetingSocket)())
+
+// The wake listeners are installed when the connection module loads, so the fake window and
+// document must be in place before `loadConnection()`.
+const wakeWindow = Object.assign(new EventTarget(), { location: { href: 'http://localhost:3000/' } })
+const wakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+Object.assign(globalThis, { window: wakeWindow, document: wakeDocument })
+
+/** What the phone fires when the app comes back, or when the radio dies. */
+function wake(signal: 'focus' | 'visible' | 'online' | 'offline') {
+  if (signal === 'visible') {
+    wakeDocument.visibilityState = 'visible'
+    wakeDocument.dispatchEvent(new Event('visibilitychange'))
+    return
+  }
+  wakeWindow.dispatchEvent(new Event(signal))
+}
 
 beforeEach(() => {
   sockets.length = 0
@@ -78,4 +94,82 @@ test('a later greeting timeout does not report an earlier dial close reason', as
   await drain()
   t.mock.timers.tick(30_000)
   await second
+})
+
+test('a wake while disconnected dials at once instead of waiting out the backoff', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const connection = await loadConnection()
+  const unsubscribe = connection.subscribeGateway({})
+  t.after(() => {
+    unsubscribe()
+    connection.suspendGateway()
+  })
+  await connection.ensureGateway()
+  const before = sockets.length
+  connection.invalidateGateway('Reconnect requested')
+  await drain()
+  // The ladder queued a timer; no time has passed, so nothing has redialed.
+  assert.equal(sockets.length, before)
+  assert.equal(connection.gatewayReconnecting(), true)
+  wake('visible')
+  await drain()
+  assert.equal(sockets.length, before + 1)
+  assert.equal(connection.gatewayConnected(), true)
+  // The backoff the wake cleared must not fire a second dial later.
+  t.mock.timers.tick(15_000)
+  await drain()
+  assert.equal(sockets.length, before + 1)
+})
+
+test('a wake while connected drops a socket whose ping never answers and redials', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  harness.server = (_socket, frame) => (frame.method === 'gateway.ping' ? undefined : {})
+  t.after(() => {
+    harness.server = () => ({})
+  })
+  const connection = await loadConnection()
+  const unsubscribe = connection.subscribeGateway({})
+  t.after(() => {
+    unsubscribe()
+    connection.suspendGateway()
+  })
+  await connection.ensureGateway()
+  const before = sockets.length
+  wake('focus')
+  await drain()
+  assert.equal(calls('gateway.ping').length, 1)
+  assert.equal(connection.gatewayConnected(), true)
+  // No pong within the wake probe's window: the half-open socket is dropped.
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(connection.gatewayConnected(), false)
+  assert.equal(sockets.length, before)
+  // The ordinary ladder then redials.
+  t.mock.timers.tick(300)
+  await drain()
+  assert.equal(sockets.length, before + 1)
+  assert.equal(connection.gatewayConnected(), true)
+})
+
+test('offline stops the ladder until online dials again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const connection = await loadConnection()
+  const unsubscribe = connection.subscribeGateway({})
+  t.after(() => {
+    unsubscribe()
+    connection.suspendGateway()
+  })
+  await connection.ensureGateway()
+  const before = sockets.length
+  connection.invalidateGateway('Reconnect requested')
+  await drain()
+  wake('offline')
+  t.mock.timers.tick(60_000)
+  await drain()
+  assert.equal(sockets.length, before)
+  assert.equal(connection.gatewayConnected(), false)
+  wake('online')
+  await drain()
+  assert.equal(sockets.length, before + 1)
+  assert.equal(connection.gatewayConnected(), true)
 })

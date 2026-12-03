@@ -1,5 +1,5 @@
 import type { GatewayEvent } from '~~/third_party/hermes/gateway-events'
-import type { ServerRequest, ServerRequestHandler } from '~~/third_party/hermes/json-rpc-channel'
+import { JsonRpcGatewayError, type ServerRequest, type ServerRequestHandler } from '~~/third_party/hermes/json-rpc-channel'
 import { JsonRpcGatewayClient } from '~~/third_party/hermes/json-rpc-gateway'
 import { RECONNECT_STABLE_OPEN_MS, reconnectBackoffDelayMs } from '~~/third_party/hermes/reconnect-backoff'
 import { nextAttemptCount } from '~~/shared/reconnect'
@@ -26,13 +26,20 @@ let failureCounted = false
 // One dial owns `opening`; a suspended attempt must not clobber the next one.
 let openGeneration = 0
 let lastClose: { code?: number, reason?: string } | null = null
+// A phone tells us nothing while the page is frozen, so a socket that died in the background is
+// only found by the 45 s heartbeat and the ladder may then sleep for the full 15 s backoff.
+const WAKE_COALESCE_MS = 250
+const WAKE_PING_TIMEOUT_MS = 5_000
+let lastWakeAt = 0
+let probing = false
+let offline = false
 
 function fanout(state: 'connected' | 'disconnected') {
   for (const subscriber of subscribers) subscriber.onState?.(state)
 }
 
 function scheduleReconnect() {
-  if (suspended || reconnectTimer || !subscribers.size) return
+  if (suspended || offline || reconnectTimer || !subscribers.size) return
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined
     void ensureGateway().catch(() => undefined)
@@ -172,6 +179,61 @@ export function resumeGateway(): void {
   suspended = false
   void ensureGateway().catch(() => undefined)
 }
+
+/**
+ * One wake gesture reaches us as several signals (`visibilitychange`, then `focus`, then `online`
+ * on iOS); recovering once per gesture keeps a burst from stacking dials or pings.
+ */
+function wake() {
+  if (suspended || offline || !subscribers.size) return
+  const now = Date.now()
+  if (now - lastWakeAt < WAKE_COALESCE_MS) return
+  lastWakeAt = now
+  if (!live) {
+    // Coming back is new evidence: the pending timer may be several ladder steps away, so dial
+    // now and restart the ladder instead of waiting out a backoff that a dead page queued.
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+    attempts = 0
+    void ensureGateway().catch(() => undefined)
+    return
+  }
+  if (probing) return
+  probing = true
+  void gatewayRequest('gateway.ping', {}, WAKE_PING_TIMEOUT_MS)
+    .catch((cause) => {
+      // Any JSON-RPC answer, even a refusal, proves the peer is there.
+      if (cause instanceof JsonRpcGatewayError && cause.code !== undefined) return
+      // The socket looked connected but the peer is gone; the heartbeat would find it up to 45 s
+      // from now. Drop it so the ordinary reconnect path redials.
+      if (!suspended) invalidateGateway('Gateway did not answer the wake ping')
+    })
+    .finally(() => {
+      probing = false
+    })
+}
+
+/** Installed once per page: whatever the platform offers when the app comes back. */
+function installWakeHandling() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') wake()
+  })
+  window.addEventListener('focus', wake)
+  window.addEventListener('online', () => {
+    offline = false
+    wake()
+  })
+  // Nothing can reach the gateway; retrying only burns the ladder while the radio is off.
+  window.addEventListener('offline', () => {
+    offline = true
+    clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  })
+}
+
+installWakeHandling()
 
 /** Close detail for the reconnect bar; empty when the socket has not closed. */
 export function gatewayCloseReason(): string {
