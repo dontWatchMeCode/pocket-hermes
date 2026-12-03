@@ -11,6 +11,8 @@ const query = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const { pinned, toggle: togglePin } = usePins()
+const { styleOf } = useChatStyles()
+const styling = ref<{ id: string, title: string } | null>(null)
 const readonly = useReadOnly()
 const mock = computed(() => useRoute().query.mock === '1')
 
@@ -59,8 +61,12 @@ const sections = computed(() => [
   ...visibleGroups.value.map(group => ({ ...group, pinned: false }))
 ])
 
-// Read-only and mock both freeze the pin list; say why once instead of per attribute.
+// Read-only and mock both freeze pins and chat icons; say why once instead of per attribute.
 const pinsDisabled = computed(() => readonly.value || mock.value)
+function iconLabel(session: SessionSummary) {
+  const state = stateLabel(stateOf(session.id))
+  return [state, `Change icon for ${session.title}`].filter(Boolean).join('. ')
+}
 function pinLabel(pinned: boolean) {
   if (mock.value) return 'Pins are disabled in mock mode'
   if (readonly.value) return 'Pins are disabled in read-only mode'
@@ -154,24 +160,28 @@ function stateLabel(state: string) {
       <div v-for="session in section.items" :key="session.id" class="group relative">
         <button
           type="button"
-          class="flex min-h-12 w-full items-center gap-3 rounded-2xl py-2 pl-2.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
+          class="flex min-h-12 w-full items-center rounded-2xl py-2 pl-13.5 pr-10 text-left text-[13px] leading-5 text-(--ui-text) transition-colors"
           :class="session.id === activeId ? 'bg-white/8' : 'hover:bg-white/5'"
           :aria-current="session.id === activeId ? 'page' : undefined"
           @pointerdown="prefetch(session.id)"
           @focus="prefetch(session.id)"
           @click="emit('select', session.id)"
         >
-          <span
-            class="grid size-8 shrink-0 place-items-center rounded-full bg-white/8 text-(--chat-muted)"
-            :role="stateOf(session.id) === 'idle' ? undefined : 'img'"
-            :aria-label="stateLabel(stateOf(session.id)) || undefined"
-            :title="stateLabel(stateOf(session.id)) || undefined"
-          >
-            <LoadingIndicator v-if="stateOf(session.id) === 'busy'" class="size-3.5 text-white" />
-            <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
-            <UIcon v-else name="i-lucide-message-circle" class="size-3.5" />
-          </span>
           <span class="truncate">{{ session.title }}</span>
+        </button>
+        <!-- Beside the row button, not inside it: a button cannot hold another. -->
+        <button
+          type="button"
+          class="absolute top-1/2 left-2.5 grid size-8 -translate-y-1/2 place-items-center rounded-full transition-[filter] hover:brightness-150"
+          :class="[styleOf(session.id).classes.circle, styleOf(session.id).classes.icon]"
+          :aria-label="iconLabel(session)"
+          :title="stateLabel(stateOf(session.id)) || 'Change icon'"
+          :disabled="pinsDisabled"
+          @click="styling = { id: session.id, title: session.title }"
+        >
+          <LoadingIndicator v-if="stateOf(session.id) === 'busy'" class="size-3.5 text-white" />
+          <span v-else-if="stateOf(session.id) === 'waiting'" class="size-1.5 rounded-full bg-amber-400" />
+          <UIcon v-else :name="styleOf(session.id).icon" class="size-3.5" />
         </button>
         <button
           type="button"
@@ -204,5 +214,7 @@ function stateLabel(state: string) {
     <p v-else-if="!groups.length && !error" class="px-2 text-sm text-(--chat-muted)">
       No sessions yet.
     </p>
+
+    <ChatStylePicker :chat="styling" @close="styling = null" />
   </nav>
 </template>

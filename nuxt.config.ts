@@ -1,3 +1,5 @@
+import { CHAT_ICONS } from './shared/chat-style'
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: [
@@ -36,7 +38,8 @@ export default defineNuxtConfig({
     allowedHosts: '',
     logFile: '.data/logs/app.log',
     pinsFile: '.data/pins.json',
-    // Design/read-only mode: no sends, no stops, no answers, no pin writes.
+    chatStylesFile: '.data/chat-styles.json',
+    // Design/read-only mode: no sends, no stops, no answers, no pin or chat style writes.
     readonly: false
   },
 
@@ -96,9 +99,10 @@ export default defineNuxtConfig({
   },
 
   icon: {
-    // Error placeholders must render even when an icon request cannot load.
+    // Error placeholders must render even when an icon request cannot load; chat icons are
+    // picked at runtime, so the scan cannot see them.
     clientBundle: {
-      icons: ['lucide:image-off']
+      icons: ['lucide:image-off', ...CHAT_ICONS.map(name => name.replace(/^i-lucide-/, 'lucide:'))]
     }
   }
 })

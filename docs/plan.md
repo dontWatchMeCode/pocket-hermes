@@ -138,6 +138,10 @@ newer recovery races are harness-tested only):
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
   temp file per save and a 2 KB body cap, so a stale browser cannot drop another client's pins;
   a corrupt file is renamed to `.corrupt` rather than overwritten.
+- Chat icons: click a row's icon to pick one of 24 icons and 10 colors; each pick saves at once.
+  Stored like pins (`NUXT_CHAT_STYLES_FILE`, default `.data/chat-styles.json`, same JSON-file
+  store) via `POST /api/chat-styles {id, style}`; `style: null` or the default drops the entry.
+  Choices are an allowlist in `shared/chat-style.ts`, checked on both sides.
 - `NUXT_READONLY=true` is a viewer for design work: the proxy refuses `prompt.submit`,
   `session.create`, `session.interrupt`, `clarify.lock`, command execution
   (`command.dispatch`/`slash.exec`; `/` and `@` completions still resolve), every
@@ -519,8 +523,9 @@ Both credentials are read server-side only. `.env` is gitignored. The server rea
 (Dashboard/Webapp, where `/api/ws` lives; defaults to `http://127.0.0.1:9119`),
 `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` / `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`,
 `NUXT_ALLOWED_HOSTS` (empty = loopback only), `NUXT_READONLY` (viewer mode),
-`NUXT_LOG_FILE` (default `.data/logs/app.log`) and `NUXT_PINS_FILE`
-(default `.data/pins.json`). `.env.example` lists all nine.
+`NUXT_LOG_FILE` (default `.data/logs/app.log`), `NUXT_PINS_FILE`
+(default `.data/pins.json`) and `NUXT_CHAT_STYLES_FILE` (default `.data/chat-styles.json`).
+`.env.example` lists all ten.
 
 Errors are appended to `.data/logs/app.log` as JSON lines (rotated to `app.log.1` at 2 MB):
 `ts`, `source`, `message` plus `level`, `status`, `stack`, `path`, `method` where the source
