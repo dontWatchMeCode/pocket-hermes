@@ -95,8 +95,9 @@ newer recovery races are harness-tested only):
   after the toggle remounts the page; the flag is dropped if that navigation fails.
 - Attachments: the attach button, a paste or a drop queues up to four files (16 MiB each) as
   chips with an image thumbnail (or a file icon), size and a remove button. A plain-text paste
-  over 3,000 characters becomes a `.txt` chip unless its UTF-8 size is over the 16 MiB limit,
-  in which case it stays in the field as an ordinary paste. The start page
+  over 3,000 characters becomes a `pasted-text-N.txt` chip while a chip slot is free, unless
+  its UTF-8 size is over the 16 MiB limit, in which case it stays in the field as an ordinary
+  paste. The start page
   takes the same chips and hands them, with the typed text, to the new chat once its history
   is applied; if navigation does not land there, the chips come back on the start page. Bytes
   stay in the browser until send; Nitro then stages the file under the dashboard's managed
@@ -128,7 +129,9 @@ newer recovery races are harness-tested only):
   selected insertion stays selected if it is still in the results, otherwise the first row is.
   A completion response that lands after a newer query or a dismissal is discarded.
   The start page completes session-less; its first line (prompt or command) runs on the new
-  chat once it is attached and its history is applied, not merely on attach.
+  chat once it is attached and its history is applied, not merely on attach. On a coarse
+  pointer (a phone keyboard has no Shift) Enter inserts a newline and Ctrl/Cmd+Enter sends;
+  the Send button still sends.
 - Steer: mid-turn, plain text without files goes out with Enter as
   `session.steer`; the model reads it after its running tool, without an interrupt. Nothing is
   shown in the transcript until the gateway accepts it: a `queued`/`redirected` answer inserts
@@ -158,11 +161,14 @@ newer recovery races are harness-tested only):
   session: the new-chat composer on `/` still sends plain text (it has no attached session yet).
 - Assistant markdown is model output, so the renderer runs comark's `security` plugin (no raw
   `<script>`/`<iframe>`/`<form>`/`<svg>`, no event handlers, no `javascript:`/`data:` URLs) plus a
-  prop filter that drops `as`, `class`, `id`, `style`, `tabindex`, `autofocus`, `ping`, `srcset`
-  and `poster` — a reply cannot borrow the app's Tailwind classes to draw its own overlay.
+  prop filter that deletes `as`, `class`/`classname`, `id`, `style`, `tabindex`, `autofocus`,
+  `ping`, `srcset`, `poster`, `to`, `url`, `favicon`, `action`, `formaction` and every `on*`
+  handler — a reply cannot borrow the app's Tailwind classes to draw its own overlay.
   Shiki runs after that filter, so fence highlighting and token colours still land. Any
   `http(s)` link resolves against a placeholder origin and opens in a new tab with
-  `noopener noreferrer`, which also covers protocol-relative `//host` and `https:\host` forms.
+  `noopener noreferrer`, which also covers protocol-relative `//host` and `https:\host` forms;
+  `HREF`, `:href` and `v-bind:href` are folded into one plain `href` first, so a bound spelling
+  is judged as the URL it renders.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
   Running delegates appear as a count above the composer and beside the sidebar title, polled
   with `subagent.list` for the open chat and for chats that are not idle, on the runtimes Hermes
@@ -242,7 +248,12 @@ newer recovery races are harness-tested only):
   (`isStableOpen`, 5 s; a requested reconnect keeps the uptime for that accounting), so an
   accept-then-close proxy cannot turn into a redial storm, and a dial that reports both `error`
   and `closed` counts as one step. A socket that closes before the greeting fails the dial at
-  once with its close code, and a failed dial always schedules the next step.
+  once with its close code, and a failed dial always schedules the next step. Returning to the
+  foreground — visibility, focus or `online` — coalesces for 250 ms, then dials at once if the
+  socket is down (restarting the ladder) or probes a live socket with `gateway.ping` (5 s); a
+  socket that does not answer is dropped so the ordinary reconnect path redials, while any
+  JSON-RPC answer, even a refusal, proves the peer is there. An `offline` event pauses the
+  ladder until `online`.
 - `attached` (this session resumed) gates sending, the composer and the pending-prompt handoff.
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
   one more run if that attach went stale or failed, so a chat cannot wedge on a stale attach
@@ -317,8 +328,12 @@ newer recovery races are harness-tested only):
   deleted, so a conservative footer can persist until an actual row proves it. Nothing new is
   stored as plaintext beyond the existing pending-prompt record.
 - The reducer still tracks `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a
-  part's head and a real gap is surfaced and kept when the turn ends. An `error` ends the live
-  bubble, so the next turn opens its own.
+  part's head and a real gap is surfaced and kept when the turn ends. A healthy final settles
+  text the reader already has — an interim that sealed it, or a replay — instead of painting it
+  twice; `interrupted` and `partial` finals only extend what was shown, never shorten or replace
+  it. A failed turn's `text` becomes the error, not a bubble, and `thinking.delta` moves status
+  only — it never writes reasoning. An `error` ends the live bubble, so the next turn opens its
+  own.
 - `prompt.submit` waits at most 20 s for its ACK. Approval/clarify requests for another session
   are declined rather than answered. Activity overrides are dropped on unmount and the
   `session.active_list` poll is skipped in mock mode and while a reconnect is already scheduled.
@@ -387,16 +402,21 @@ scope 3 (UI) are not started and not certified.
 - **Session list**: REST `GET /api/sessions` through `server/utils/session-list.ts`, using the
   existing Dashboard cookie client rather than the API-server key. Two queries run in
   parallel per page so the database filters before `LIMIT`:
-  `limit=100&offset=N&order=recent&exclude_sources=cron&min_messages=0` for chats (empty
+  `limit=P&offset=N&order=recent&exclude_sources=cron&min_messages=0` for chats (empty
   interactive drafts included) and the same with `source=cron&min_messages=1` for populated
-  scheduler runs. Results are merged, deduped by id, and sorted by recent activity. The
-  gateway's own compression projection returns a root's live tip, so the row carries its
-  chain: `_lineage_root_id` and `_lineage_ids` (root first, tip last) become `root` and
-  `lineage` on the summary, and a route id that matches any of them highlights that row and
-  supplies its title. An older gateway omits both fields and rows stay plain. A pin outside
-  the loaded page is read by id (`GET /api/sessions/{id}`, four at a time); a pinned chat that
+  scheduler runs, where `P` is one shared page size (`SESSION_PAGE_SIZE`,
+  `shared/session-page.ts`) used by the client, the route and the sidebar. Results are merged,
+  deduped by id, and sorted by recent activity. The gateway's own compression projection
+  returns a root's live tip, so the row carries its chain: `_lineage_root_id` and
+  `_lineage_ids` (root first, tip last) become `root` and `lineage` on the summary, and a route
+  id that matches any of them highlights that row and
+  supplies its title (`findSessionRow`, used by the sidebar and the chat page). An older
+  gateway omits both fields and rows stay plain. A pin outside the loaded page is read by id
+  (`GET /api/sessions/{id}`, four at a time); a pinned chat that
   has since auto-compressed follows `GET /api/sessions/{id}/latest-descendant` to its tip, so
-  the pin shows the conversation rather than a sealed root. `GET /api/sessions?offset=N`
+  the pin shows the conversation rather than a sealed root. Every pin id and session-id
+  dashboard read goes through `server/utils/session-id.ts`, which rejects `.` and `..` so an
+  encoded id cannot make the server read `GET /api/` or a parent path. `GET /api/sessions?offset=N`
   pages both sources; `hasMore` comes from the upstream `total` (a full page when it is
   absent), and a page that returns no rows stops paging. The sidebar's "Load more" appends
   one page per source by id, never twice. The list refetches every loaded page when the window
@@ -406,7 +426,8 @@ scope 3 (UI) are not started and not certified.
   count is not coerced to zero. The database `min_messages=1` excludes a literal `NULL` count
   only if the upstream data is corrupt or incomplete (normal writes are numeric). There is no
   scan or `MAXPAGES` loop left. If either query fails the route answers a generic 502 instead
-  of returning a partial list. History keeps its separate API-server-key endpoint. On the live
+  of returning a partial list, and the sidebar's `Sessions unavailable.` line carries a Retry
+  button. History keeps its separate API-server-key endpoint. On the live
   box this returned 79 rows (75 non-cron + 4 cron); three dashboard-only ids still answered
   200 from the history API.
 - **History**: REST `GET /api/sessions/[id]/messages`, one 100-row page at a time. Visible rows
@@ -552,30 +573,39 @@ scope 3 (UI) are not started and not certified.
   after is still in the run: `Transcript.vue` hands the previous rows' group ids to the computed,
   so an older page joining the front or the live turn growing never remounts the header. Open
   state is keyed by member part keys, not the header id. Expanded tool/thought rows
-  default to one-line previews; native `<details>` opens their full input/result or text.
+  default to one-line previews; native `<details>` opens their full input/result or text, with
+  terminal escape codes stripped from tool output.
   Only user turns have a panel: they sit right in a rounded bubble (8px × 12px padding, 18px
   radius). Assistant turns sit left on the page background, aligned with the activity rows,
-  with no panel of their own.
+  with no panel of their own. One copy button sits under the last reply text of each turn —
+  a steer row stays inside that turn and does not split it — and is hidden while the text
+  streams.
   Text type is 15px/1.5 on the transcript lane; after a user bubble the gap is 12px, after
   assistant text 24px (no panel, so separate replies need the room). Inside a bubble
   Nuxt UI's prose margins are stripped for one rhythm (blocks 8px apart, 16px above a
   heading, list items tight, code and tables 14px), including inside blockquotes and between
   block children of list items, so a reply reads as conversation; code blocks keep Nuxt UI's
-  own padding.
+  own padding, and a table wider than the bubble scrolls sideways inside it instead of
+  stretching the lane.
   The composer shares the lane
   with a rounded field, and the new-chat page centres its composer under the prompt. Typing is
-  saved per chat in `localStorage` (the start page has its own key) a pause after it stops,
-  restored on return, and removed once the text is sent; a prompt over 100k characters keeps
-  the last saved draft instead of replacing or truncating it, and a draft untouched for a week
-  is discarded on the next read (a mount prunes the other stale keys in one pass).
+  saved per chat in `localStorage` under `{ text, at }` (the start page under the key `new`) a
+  pause after it stops, restored on return, and removed once the text is sent; a prompt over
+  100k characters keeps the last saved draft instead of replacing or truncating it, and a draft
+  untouched for a week is discarded on the next read (a mount prunes the other stale keys in
+  one pass).
   Markdown headings, lists and tables are scaled down inside a bubble so answers read as
   conversation.
 - `pnpm test` covers history mapping, raw-bound
   pagination, newest-page merge/retention/rewind, the top-of-history edge and the ambiguous
   queued/orphan tool result (`tests/history.test.ts`, 16 tests; `tests/history-edge.test.ts`,
-  2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 22),
-  the regression set — UUID fallback without `randomUUID`, segment offsets and gap errors,
-  resume segment sealing, activity overrides, empty deltas (`tests/regressions.test.ts`, 11),
+  2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 20),
+  the reducer's settlement rules — an already-shown final, extend-only interrupted/partial
+  buffers, a failed turn's text as the error, `thinking.delta` kept out of reasoning
+  (`tests/gateway-transcript.test.ts`, 16) — steer splitting (`tests/steer.test.ts`, 3), ANSI
+  stripping (`tests/ansi.test.ts`, 5), the regression set — UUID fallback without `randomUUID`,
+  segment offsets and gap errors, resume segment sealing, activity overrides, empty deltas
+  (`tests/regressions.test.ts`, 11),
   clarify progress plus the shared session-id/pin grammar (`tests/clarify.test.ts`), the markdown
   sanitizer run against the real parser (overlay classes, ids, off-origin link forms and a
   Shiki-highlighted fence) plus a MEDIA preview through that same security pipeline
@@ -584,8 +614,8 @@ scope 3 (UI) are not started and not certified.
   last copy, stale-key pruning (`tests/draft.test.ts`) — and the large-paste threshold including
   the attachment byte limit (`tests/large-paste.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
   schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
-  sidebar contract — filters, dedupe, compression lineage, pin backfill and paging (12,
-  `tests/session-list.test.ts`) plus pin keying, migration and reorder (11,
+  sidebar contract — filters, dedupe, compression lineage, pin backfill and paging (16,
+  `tests/session-list.test.ts`) plus pin keying, migration and reorder (14,
   `tests/pins.test.ts`) — the image preview parser
   and proxy — marker conversion, code/non-image refusal, data-URL validation,
   oversized-response cancellation and bounded reads with a 429 (`tests/media.test.ts`, 10),
