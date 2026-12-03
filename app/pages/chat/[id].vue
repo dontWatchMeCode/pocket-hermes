@@ -327,7 +327,12 @@ const staleMessage = computed(() => mock.value
 const notices = computed<ChatNotice[]>(() => {
   const items: ChatNotice[] = []
   if (stale.value) {
-    items.push({ id: 'connection', title: 'Reconnecting', detail: staleMessage.value, actions: [{ label: 'Reconnect', run: reconnect }] })
+    items.push({
+      id: 'connection',
+      title: 'Reconnecting',
+      detail: staleMessage.value,
+      headerAction: { label: 'Retry now', icon: 'i-lucide-refresh-cw', run: reconnect }
+    })
   } else if (!mock.value && error.value && error.value.message !== historyError.value?.message) {
     items.push({ id: 'gateway', title: 'Gateway notice', detail: error.value.message })
   }

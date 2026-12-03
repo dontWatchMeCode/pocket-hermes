@@ -4,6 +4,7 @@ export interface ChatNotice {
   title: string
   detail?: string
   text?: string
+  headerAction?: { label: string, icon: string, run: () => void }
   actions?: Array<{ label: string, run: () => void, disabled?: boolean, close?: boolean }>
 }
 </script>
@@ -44,9 +45,22 @@ watch(() => props.items.length, (count) => {
         </p>
         <ul class="divide-y divide-(--ui-border)">
           <li v-for="item in items" :key="item.id" class="py-2 text-sm">
-            <p class="font-medium">
-              {{ item.title }}
-            </p>
+            <div class="flex items-center justify-between gap-2">
+              <p class="min-w-0 font-medium">
+                {{ item.title }}
+              </p>
+              <UButton
+                v-if="item.headerAction"
+                type="button"
+                color="neutral"
+                variant="link"
+                size="sm"
+                class="relative shrink-0 px-0 py-0 text-(--chat-muted) hover:text-(--ui-text) tap-target"
+                :label="item.headerAction.label"
+                :trailing-icon="item.headerAction.icon"
+                @click="item.headerAction.run()"
+              />
+            </div>
             <p v-if="item.detail" class="mt-1 whitespace-pre-wrap break-words text-(--chat-muted)">
               {{ item.detail }}
             </p>
