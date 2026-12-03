@@ -2,14 +2,14 @@
 import type { SortableEvent } from 'sortablejs'
 import { useSortable } from '@vueuse/integrations/useSortable'
 import type { LiveSessionStatus } from '~~/third_party/hermes/gateway-contract.generated'
-import { moveVisiblePin } from '~~/shared/pins'
+import { moveVisiblePin, pinKey, pinnedEntries } from '~~/shared/pins'
 import { delegateRunningLabel } from '~~/shared/session-badges'
 import { prefetchChat } from '~/composables/useHistoryCache'
 import { usePins } from '~/composables/usePins'
 import { useReadOnly } from '~/composables/useReadOnly'
 
-const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, unread: ReadonlySet<string>, error?: string, loading?: boolean }>()
-const emit = defineEmits<{ newChat: [], select: [id: string] }>()
+const props = defineProps<{ groups: SessionGroup[], activeId?: string, live?: Record<string, LiveSessionStatus>, unread: ReadonlySet<string>, error?: string, loading?: boolean, hasMore?: boolean }>()
+const emit = defineEmits<{ newChat: [], select: [id: string], loadMore: [], refresh: [] }>()
 
 const query = ref('')
 const searchOpen = ref(false)
@@ -46,17 +46,20 @@ const needle = computed(() => query.value.trim().toLowerCase())
 const allItems = computed(() => props.groups.flatMap(group => group.items))
 const matches = (item: SessionSummary) => !needle.value || item.title.toLowerCase().includes(needle.value)
 
-const pinnedItems = computed(() =>
-  pinned.value
-    .map(id => allItems.value.find(item => item.id === id))
-    .filter((item): item is SessionSummary => !!item)
-    .filter(matches)
-)
+// A pin names the row it was saved on; after an auto-compression that id can sit inside the
+// row's lineage, so resolve stored ids onto rows (root key first) instead of exact ids.
+const pinnedEntriesByPin = computed(() => pinnedEntries(pinned.value, allItems.value))
+const pinnedVisible = computed(() => pinnedEntriesByPin.value.filter(entry => matches(entry.row)))
+const pinnedItems = computed(() => pinnedVisible.value.map(entry => entry.row))
+const pinnedKeys = computed(() => new Set(pinnedEntriesByPin.value.map(entry => pinKey(entry.row))))
+
+/** Which stored id each rendered pinned row belongs to; a reorder must name that one. */
+const pinnedOrderIds = computed(() => pinnedVisible.value.map(entry => entry.pin))
 
 const visibleGroups = computed(() => props.groups
   .map(group => ({
     ...group,
-    items: group.items.filter(item => matches(item) && !pinned.value.includes(item.id))
+    items: group.items.filter(item => matches(item) && !pinnedKeys.value.has(pinKey(item)))
   }))
   .filter(group => group.items.length > 0)
 )
@@ -87,7 +90,7 @@ function setPinnedList(el: Element | ComponentPublicInstance | null) {
 const sortingOff = computed(() => pinsDisabled.value || !!needle.value)
 
 function movePinned(from: number, to: number) {
-  const order = moveVisiblePin(pinned.value, pinnedItems.value.map(item => item.id), from, to)
+  const order = moveVisiblePin(pinned.value, pinnedOrderIds.value, from, to)
   if (!order) return false
   void reorderPins(order)
   return true
@@ -263,7 +266,7 @@ function stateLabel(state: string) {
             :aria-label="pinLabel(section.pinned)"
             :title="pinLabel(section.pinned)"
             :disabled="pinsDisabled"
-            @click.stop="togglePin(session.id)"
+            @click.stop="togglePin(session)"
           >
             <UIcon name="i-lucide-pin" class="size-3.5" />
           </button>
@@ -275,9 +278,30 @@ function stateLabel(state: string) {
       No chats match “{{ query.trim() }}”.
     </p>
 
-    <p v-if="error" class="px-2 text-sm text-(--ui-error)">
-      {{ error }}
-    </p>
+    <UButton
+      v-if="hasMore && !needle"
+      block
+      color="neutral"
+      variant="ghost"
+      label="Load more"
+      class="min-h-10 justify-center rounded-full bg-white/5"
+      :disabled="loading"
+      @click="emit('loadMore')"
+    />
+
+    <div v-if="error" class="flex flex-col items-start gap-2 px-2">
+      <p class="text-sm text-(--ui-error)">
+        {{ error }}
+      </p>
+      <UButton
+        size="sm"
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-refresh-cw"
+        label="Retry"
+        @click="emit('refresh')"
+      />
+    </div>
 
     <p v-if="!groups.length && !error && loading" class="flex items-center gap-2 px-2 text-sm text-(--chat-muted)" role="status">
       <LoadingIndicator class="size-4" />

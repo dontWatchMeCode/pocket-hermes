@@ -1,35 +1,65 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { HermesSession } from '../server/utils/hermes.ts'
-import { sidebarSessions } from '../server/utils/session-list.ts'
+import type { HermesListRow, SessionListPage, SidebarReader } from '../server/utils/session-list.ts'
+import { sidebarSessions, toSidebarSession } from '../server/utils/session-list.ts'
 
-function row(id: string, overrides: Partial<HermesSession> = {}): HermesSession {
+function row(id: string, overrides: Partial<HermesListRow> = {}): HermesListRow {
   return { id, title: null, source: 'gui', message_count: 0, last_active: null, started_at: 1, ...overrides }
 }
 
+interface Calls {
+  list: string[]
+  detail: string[]
+  lineage: string[]
+}
+
+function reader(options: {
+  chats?: SessionListPage
+  cron?: SessionListPage
+  details?: Record<string, HermesListRow | null>
+  chains?: Record<string, string[]>
+} = {}): { reader: SidebarReader, calls: Calls } {
+  const calls: Calls = { list: [], detail: [], lineage: [] }
+  return {
+    calls,
+    reader: {
+      async list(path) {
+        calls.list.push(path)
+        return path.includes('exclude_sources') ? options.chats ?? { sessions: [] } : options.cron ?? { sessions: [] }
+      },
+      async detail(id) {
+        calls.detail.push(id)
+        return options.details?.[id] ?? null
+      },
+      async lineage(id) {
+        calls.lineage.push(id)
+        return options.chains?.[id] ?? null
+      }
+    }
+  }
+}
+
 test('sidebar requests DB-filtered chats and populated cron runs, preserving drafts', async () => {
-  const paths: string[] = []
-  const sessions = await sidebarSessions(async (path) => {
-    paths.push(path)
-    return path.includes('exclude_sources')
-      ? { sessions: [row('draft'), row('chat', { message_count: 3 })] }
-      : { sessions: [row('cron-chat', { source: 'cron', message_count: 2 })] }
+  const { reader: read, calls } = reader({
+    chats: { sessions: [row('draft'), row('chat', { message_count: 3 })] },
+    cron: { sessions: [row('cron-chat', { source: 'cron', message_count: 2 })] }
   })
-  assert.deepEqual(paths, [
-    '/api/sessions?limit=100&order=recent&exclude_sources=cron&min_messages=0',
-    '/api/sessions?limit=100&order=recent&source=cron&min_messages=1'
+  const sessions = await sidebarSessions({ reader: read })
+  assert.deepEqual(calls.list, [
+    '/api/sessions?limit=100&offset=0&order=recent&exclude_sources=cron&min_messages=0',
+    '/api/sessions?limit=100&offset=0&order=recent&source=cron&min_messages=1'
   ])
-  assert.deepEqual(sessions.map(session => session.id), ['draft', 'chat', 'cron-chat'])
-  assert.equal(sessions[0]?.title, 'Untitled')
+  assert.deepEqual(sessions.sessions.map(session => session.id), ['draft', 'chat', 'cron-chat'])
+  assert.equal(sessions.sessions[0]?.title, 'Untitled')
 })
 
-test('sidebar deduplicates backfilled pins, rejects empty cron backfills and sorts by activity', async () => {
+test('sidebar deduplicates rows, rejects empty cron backfills and sorts by activity', async () => {
   const pin = row('pin', { title: '  Pinned  ', last_active: 3 })
-  const sessions = await sidebarSessions(async path => ({
-    sessions: path.includes('exclude_sources')
-      ? [row('older'), pin, row('empty-cron', { source: 'cron' })]
-      : [row('cron-chat', { source: 'cron', message_count: 2, last_active: 4 }), pin]
-  }))
+  const { reader: read } = reader({
+    chats: { sessions: [row('older'), pin, row('empty-cron', { source: 'cron' })] },
+    cron: { sessions: [row('cron-chat', { source: 'cron', message_count: 2, last_active: 4 }), pin] }
+  })
+  const { sessions } = await sidebarSessions({ reader: read })
   assert.deepEqual(sessions, [
     { id: 'cron-chat', title: 'Untitled', updatedAt: 4000 },
     { id: 'pin', title: 'Pinned', updatedAt: 3000 },
@@ -38,15 +68,121 @@ test('sidebar deduplicates backfilled pins, rejects empty cron backfills and sor
 })
 
 test('unknown cron message counts in a response are not treated as empty', async () => {
-  const sessions = await sidebarSessions(async path => ({
-    sessions: path.includes('exclude_sources') ? [] : [row('unknown', { source: 'cron', message_count: undefined as unknown as number })]
-  }))
+  const { reader: read } = reader({
+    cron: { sessions: [row('unknown', { source: 'cron', message_count: undefined as unknown as number })] }
+  })
+  const { sessions } = await sidebarSessions({ reader: read })
   assert.deepEqual(sessions.map(session => session.id), ['unknown'])
 })
 
 test('sidebar propagates request failures rather than silently returning a partial list', async () => {
-  await assert.rejects(sidebarSessions(async (path) => {
-    if (path.includes('exclude_sources')) return { sessions: [row('draft')] }
-    throw new Error('upstream unavailable')
+  await assert.rejects(sidebarSessions({
+    reader: {
+      list: async (path) => {
+        if (path.includes('exclude_sources')) return { sessions: [row('draft')] }
+        throw new Error('upstream unavailable')
+      },
+      detail: async () => null,
+      lineage: async () => null
+    }
   }), /upstream unavailable/)
+})
+
+test('compression lineage is passed through and absence is tolerated', () => {
+  // Shape of a projected root row: tip id, chain ids and the root id (session_list.py).
+  const projected = toSidebarSession(row('tip', {
+    title: 'Long chat',
+    last_active: 10,
+    _lineage_root_id: 'root',
+    _lineage_ids: ['root', 'middle', 'tip'],
+    continuation_kind: 'compression'
+  }))
+  assert.deepEqual(projected, {
+    id: 'tip',
+    title: 'Long chat',
+    updatedAt: 10_000,
+    root: 'root',
+    lineage: ['root', 'middle', 'tip']
+  })
+  // An older gateway omits both fields: the row stays a plain chat.
+  assert.deepEqual(toSidebarSession(row('plain', { last_active: 2 })), {
+    id: 'plain',
+    title: 'Untitled',
+    updatedAt: 2000
+  })
+})
+
+test('paging sends offset/limit and reports more from the upstream totals', async () => {
+  const { reader: read, calls } = reader({
+    chats: { sessions: [row('chat', { last_active: 2 })], total: 103 },
+    cron: { sessions: [row('run', { source: 'cron', message_count: 1, last_active: 1 })], total: 101 }
+  })
+  const page = await sidebarSessions({ reader: read, offset: 100, limit: 100 })
+  assert.match(calls.list[0]!, /limit=100&offset=100/)
+  assert.match(calls.list[1]!, /limit=100&offset=100/)
+  assert.deepEqual(page.sessions.map(session => session.id), ['chat', 'run'])
+  assert.equal(page.hasMore, true)
+})
+
+test('a page beyond the last rows reports no more', async () => {
+  const { reader: read } = reader({
+    chats: { sessions: [row('chat')], total: 1 },
+    cron: { sessions: [], total: 0 }
+  })
+  assert.equal((await sidebarSessions({ reader: read, offset: 100 })).hasMore, false)
+})
+test('a full page without a total still offers more', async () => {
+  const { reader: read } = reader({
+    chats: { sessions: Array.from({ length: 100 }, (_, index) => row(`s${index}`)) }
+  })
+  assert.equal((await sidebarSessions({ reader: read })).hasMore, true)
+})
+
+test('a pin outside the loaded page is fetched by id', async () => {
+  const { reader: read, calls } = reader({
+    chats: { sessions: [row('recent', { last_active: 5 })], total: 1 },
+    details: { old: row('old', { title: 'Old pin', last_active: 1 }) }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['old'] })
+  assert.deepEqual(calls.detail, ['old'])
+  assert.deepEqual(sessions.map(session => session.id), ['recent', 'old'])
+})
+
+test('a pin on a lineage id inside a loaded row needs no extra read', async () => {
+  const { reader: read, calls } = reader({
+    chats: {
+      sessions: [row('tip', { _lineage_root_id: 'root', _lineage_ids: ['root', 'tip'], continuation_kind: 'compression' })]
+    }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['root'] })
+  assert.deepEqual(calls.detail, [])
+  assert.equal(sessions.length, 1)
+})
+
+test('a pin on a compressed chat outside the page follows the chain to its live tip', async () => {
+  const { reader: read, calls } = reader({
+    details: {
+      root: row('root', { title: 'Pinned chat', last_active: 1, end_reason: 'compression' }),
+      tip: row('tip', { title: 'Pinned chat', last_active: 9 })
+    },
+    chains: { root: ['root', 'middle', 'tip'] }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['root'] })
+  assert.deepEqual(calls.detail, ['root', 'tip'])
+  assert.deepEqual(sessions, [{
+    id: 'tip',
+    title: 'Pinned chat',
+    updatedAt: 9000,
+    root: 'root',
+    lineage: ['root', 'middle', 'tip']
+  }])
+})
+
+test('a pin whose chat is gone is dropped instead of failing the list', async () => {
+  const { reader: read } = reader({
+    chats: { sessions: [row('kept')], total: 1 },
+    details: { deleted: null }
+  })
+  const { sessions } = await sidebarSessions({ reader: read, pins: ['deleted'] })
+  assert.deepEqual(sessions.map(session => session.id), ['kept'])
 })

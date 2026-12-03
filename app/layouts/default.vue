@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { resumeGateway, suspendGateway } from '~/composables/useGatewayConnection'
 
-const { groups, error: sessionsError, pending: sessionsPending } = useSessions()
+const { sessions, groups, error: sessionsError, pending: sessionsPending, hasMore, loadMore, refresh } = useSessions()
 const { loaded: pinsLoaded } = usePins()
 const { statuses, unread } = useActiveSessions()
 const readonly = useReadOnly()
 const route = useRoute()
 const drawerOpen = ref(false)
 
-const activeId = computed(() => (route.params.id as string | undefined))
+const routeId = computed(() => (route.params.id as string | undefined))
+/** A route id can be any id of a compression chain; the row it belongs to is the live tip. */
+const routeRow = computed(() => {
+  const id = routeId.value
+  if (!id) return undefined
+  return sessions.value.find(session => session.id === id)
+    ?? sessions.value.find(session => session.lineage?.includes(id))
+})
+const activeId = computed(() => routeRow.value?.id ?? routeId.value)
 const mock = computed(() => route.query.mock === '1')
 const currentTitle = computed(() => {
-  const item = groups.value.flatMap(group => group.items).find(session => session.id === activeId.value)
-  if (!activeId.value) return 'Hermes'
-  return item?.title ?? NEW_CHAT_TITLE
+  if (routeRow.value) return routeRow.value.title
+  return routeId.value ? NEW_CHAT_TITLE : 'Hermes'
 })
 
 function newChat() {
@@ -72,8 +79,11 @@ watch(() => mock.value, (on) => {
         :live="statuses"
         :unread="unread"
         :loading="sessionsPending"
-        :error="sessionsError ? 'Sessions unavailable.' : ''"
+        :has-more="hasMore"
+        :error="sessionsError"
         @new-chat="newChat"
+        @load-more="loadMore"
+        @refresh="refresh"
         @select="select"
       />
     </aside>
@@ -96,8 +106,11 @@ watch(() => mock.value, (on) => {
           :live="statuses"
           :unread="unread"
           :loading="sessionsPending"
-          :error="sessionsError ? 'Sessions unavailable.' : ''"
+          :has-more="hasMore"
+          :error="sessionsError"
           @new-chat="newChat"
+          @load-more="loadMore"
+          @refresh="refresh"
           @select="select"
         />
       </template>

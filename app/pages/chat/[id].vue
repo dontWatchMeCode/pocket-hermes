@@ -373,7 +373,9 @@ function retryOlder() {
 }
 
 const { sessions } = useSessions()
-const title = computed(() => sessions.value?.find(session => session.id === id)?.title ?? NEW_CHAT_TITLE)
+// A compressed chat lists under its newest id; this route may name an earlier one.
+const title = computed(() => (sessions.value?.find(session => session.id === id)
+  ?? sessions.value?.find(session => session.lineage?.includes(id)))?.title ?? NEW_CHAT_TITLE)
 useHead({ title: () => `${title.value} · Hermes` })
 
 function onCaret(text: string, position: number) {

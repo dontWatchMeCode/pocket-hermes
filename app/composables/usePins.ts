@@ -1,4 +1,4 @@
-import { replayPins, type PinChange } from '~~/shared/pins'
+import { pinIdsFor, pinKey, replayPins, type PinChange, type PinRowIdentity } from '~~/shared/pins'
 
 const pinned = () => useState<string[]>('pinnedChats', () => [])
 const loaded = () => useState('pinsLoaded', () => false)
@@ -60,9 +60,18 @@ export function usePins() {
     return writes
   }
 
-  function toggle(id: string) {
-    const pin = !ids.value.includes(id)
-    return send({ id, pin }, pin ? 'Could not pin chat' : 'Could not unpin chat')
+  /**
+   * Unpin a row: every stored id that shows it as pinned, so a pin saved before a compression
+   * (a plain id now inside the lineage) is removed too instead of resurfacing. An unpinned row
+   * pins under its lineage root, which a compression keeps.
+   */
+  function toggle(row: PinRowIdentity) {
+    const stored = pinIdsFor(row, ids.value)
+    if (stored.length === 0) return send({ id: pinKey(row), pin: true }, 'Could not pin chat')
+    return stored.reduce<Promise<void>>(
+      (previous, id) => previous.then(() => send({ id, pin: false }, 'Could not unpin chat')),
+      Promise.resolve()
+    )
   }
 
   /** The pinned ids in their new order, as shown. */

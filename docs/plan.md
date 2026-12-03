@@ -164,7 +164,10 @@ newer recovery races are harness-tested only):
   Opening the chat (or returning to its visible tab) clears the dot; unread state lasts for the
   current page load.
   Pins live on the server (`NUXT_PINS_FILE`, default `.data/pins.json`): hover a row, click the
-  pin, and it moves to a "Pinned" section above the date groups in every browser.
+  pin, and it moves to a "Pinned" section above the date groups in every browser. A pin is keyed
+  by the chat's lineage root (`root ?? id`), so an auto-compression does not drop it; a stored pin
+  on a plain id that now sits inside a row's lineage still shows that row as pinned, and unpinning
+  removes every stored id that maps to it.
   `POST /api/pins {id, pinned}` toggles one id — a serialised read-modify-write with a unique
   temp file per save and a 101,532-byte body cap (500 ids at 200 characters, about 102 KB), so a
   stale browser cannot drop another client's pins; a corrupt file is renamed to `.corrupt` rather
@@ -371,20 +374,30 @@ scope 3 (UI) are not started and not certified.
 - **Live state**: the gateway (`/api/ws` via `/api/gateway`). Owns execution, history and the
   pending approvals/questions.
 - **Session list**: REST `GET /api/sessions` through `server/utils/session-list.ts`, using the
-  existing Dashboard cookie client rather than the API-server key. Two constant queries run in
-  parallel so the database filters before `LIMIT`:
-  `limit=100&order=recent&exclude_sources=cron&min_messages=0` for chats (empty interactive
-  drafts included) and `limit=100&order=recent&source=cron&min_messages=1` for populated
-  scheduler runs. Results are merged, deduped by id (pins are backfilled onto both lists), and
-  sorted by recent activity, so up to 100 per category plus backfilled pins are returned and
-  old chats can no longer be pushed out by cron noise. An exact-zero postfilter still drops
+  existing Dashboard cookie client rather than the API-server key. Two queries run in
+  parallel per page so the database filters before `LIMIT`:
+  `limit=100&offset=N&order=recent&exclude_sources=cron&min_messages=0` for chats (empty
+  interactive drafts included) and the same with `source=cron&min_messages=1` for populated
+  scheduler runs. Results are merged, deduped by id, and sorted by recent activity. The
+  gateway's own compression projection returns a root's live tip, so the row carries its
+  chain: `_lineage_root_id` and `_lineage_ids` (root first, tip last) become `root` and
+  `lineage` on the summary, and a route id that matches any of them highlights that row and
+  supplies its title. An older gateway omits both fields and rows stay plain. A pin outside
+  the loaded page is read by id (`GET /api/sessions/{id}`, four at a time); a pinned chat that
+  has since auto-compressed follows `GET /api/sessions/{id}/latest-descendant` to its tip, so
+  the pin shows the conversation rather than a sealed root. `GET /api/sessions?offset=N`
+  pages both sources; `hasMore` comes from the upstream `total` (a full page when it is
+  absent), and a page that returns no rows stops paging. The sidebar's "Load more" appends
+  one page per source by id, never twice. The list refetches every loaded page when the window
+  regains focus or visibility, at most once per 5 s; the session `key` keeps that state shared
+  between the sidebar and the chat page. An exact-zero postfilter still drops
   `source === 'cron' && message_count === 0` rows if a payload ignores the filter; an unknown
   count is not coerced to zero. The database `min_messages=1` excludes a literal `NULL` count
   only if the upstream data is corrupt or incomplete (normal writes are numeric). There is no
-  offset pagination, scan or `MAXPAGES` loop left. If either query fails the route answers a
-  generic 502 instead of returning a partial list. History keeps its separate API-server-key
-  endpoint. On the live box this returned 79 rows (75 non-cron + 4 cron); three dashboard-only
-  ids still answered 200 from the history API.
+  scan or `MAXPAGES` loop left. If either query fails the route answers a generic 502 instead
+  of returning a partial list. History keeps its separate API-server-key endpoint. On the live
+  box this returned 79 rows (75 non-cron + 4 cron); three dashboard-only ids still answered
+  200 from the history API.
 - **History**: REST `GET /api/sessions/[id]/messages`, one 100-row page at a time. Visible rows
   are mapped to user/assistant text plus `reasoning`, and `tool` rows are paired back to the
   assistant call by unresolved `tool_call_id` within the current visible turn; an unpaired
@@ -553,7 +566,9 @@ scope 3 (UI) are not started and not certified.
   (`tests/markdown.test.ts`), attachment limits (decoded bytes, names, prompt refs and the proxy
   schema; `tests/attachments.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
   schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
-  sidebar DB-filter/dedupe contract (4, `tests/session-list.test.ts`), the image preview parser
+  sidebar contract — filters, dedupe, compression lineage, pin backfill and paging (12,
+  `tests/session-list.test.ts`) plus pin keying, migration and reorder (11,
+  `tests/pins.test.ts`) — the image preview parser
   and proxy — marker conversion, code/non-image refusal, data-URL validation,
   oversized-response cancellation and bounded reads with a 429 (`tests/media.test.ts`, 10),
   unconfirmed-send records and their confirmation rules (`tests/pending-prompt.test.ts`), and
