@@ -9,12 +9,23 @@ import { randomId } from '~~/shared/ids'
 import { isSessionWorking } from '~~/shared/session-badges'
 import { latestStoredId, messageText, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
 import { cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
-import { ensureGateway, gatewayCloseReason, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
+import { ensureGateway, gatewayCloseReason, gatewayConnected, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory, fetchHistoryPage } from './useHistoryCache'
 import { setSessionActivity, trackSessionRuntime } from './useActiveSessions'
 
 /** The gateway answered "not attached" rather than staying silent; the staged copy is dead. */
 class AttachmentRefusedError extends Error {}
+
+/**
+ * A submit arms a turn before the backend reports it live, so a `running: false` heartbeat that
+ * lands in that gap says nothing about the turn. Past this window an armed turn that never went
+ * live still settles, or a lost submit latches the composer busy for good.
+ */
+const PRE_START_GRACE_MS = 15_000
+// The idle report often lands a moment before the turn's own terminal event; give that a chance.
+const LOST_TURN_DELAY_MS = 2_000
+/** A failed resume retries by itself while the socket stays up; after this ladder the reader decides. */
+const ATTACH_RETRY_DELAYS = [1_000, 2_000, 4_000, 8_000]
 
 export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = true) {
   const seed = cachedHistory(id)
@@ -85,6 +96,15 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let started = false
   let attachGeneration = 0
   let pendingAttach = false
+  // The turn is live only once the backend proved it (a start, a delta or a running heartbeat).
+  // Until then a `running: false` heartbeat is a pre-start report, not a turn end.
+  let turnLive = false
+  let turnArmedAt: number | undefined
+  let attachRetryTimer: ReturnType<typeof setTimeout> | undefined
+  let lostTurnTimer: ReturnType<typeof setTimeout> | undefined
+  let attachRetries = 0
+  // A replay gap that landed while this chat was hydrating: resume again once that attach ends.
+  let replayGap = false
   let buffered: Parameters<typeof applyGatewayEvent>[1][] = []
   // Requests that arrived before the resume named this chat's runtime (the resume answer
   // re-delivers its open requests before it resolves): kept or declined once it does.
@@ -147,6 +167,42 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       confirmed.add(reply.id)
     }
     receivedReplies.value = receivedReplies.value.filter(reply => !confirmed.has(reply.id))
+  }
+
+  /** A turn-end drops every card it parked; folder and site approvals outlive the turn. */
+  function releaseTurnControls() {
+    controls.value = controls.value.filter((control) => {
+      const kind = control.params.kind
+      return kind === 'access' || kind === 'network'
+    })
+  }
+
+  function clearAttachRetry() {
+    clearTimeout(attachRetryTimer)
+    attachRetryTimer = undefined
+  }
+
+  /** A resume that failed on a live socket is retried on a short ladder, not left to the reader. */
+  function scheduleAttachRetry() {
+    if (disposed || !started || attached.value || attaching || attachRetryTimer) return
+    if (attachRetries >= ATTACH_RETRY_DELAYS.length) return
+    const delay = ATTACH_RETRY_DELAYS[attachRetries++]
+    attachRetryTimer = setTimeout(() => {
+      attachRetryTimer = undefined
+      // A socket that went away re-attaches through the connection layer's own flow.
+      if (disposed || !started || attached.value || attaching || !gatewayConnected()) return
+      void attach()
+    }, delay)
+  }
+
+  /** The turn ended without its terminal event: settle it, then repair saved history. */
+  function settleLostTurn() {
+    if (!['submitted', 'streaming'].includes(status.value)) return
+    // Its first event has not arrived: the agent has not started, so this is not a turn end.
+    if (!turnLive && turnArmedAt !== undefined && Date.now() - turnArmedAt < PRE_START_GRACE_MS) return
+    settleTurn()
+    releaseTurnControls()
+    void checkRecovery()
   }
 
   function scheduleRecovery() {
@@ -272,14 +328,24 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   /** The one place a transcript event lands, live or buffered, with its side effects. */
   function apply(event: Parameters<typeof applyGatewayEvent>[1]) {
     if (event.type === 'message.complete' || event.type === 'error'
-      || (event.type === 'message.start' && !['submitted', 'streaming'].includes(status.value))) turnGeneration++
+      || (event.type === 'message.start' && !['submitted', 'streaming'].includes(status.value))) {
+      turnGeneration++
+      if (event.type !== 'message.start') {
+        turnLive = false
+        turnArmedAt = undefined
+      }
+    }
     state.value = applyGatewayEvent(state.value, event)
     if (state.value.error) error.value = new Error(state.value.error)
+    if (event.type === 'message.complete' || event.type === 'error') {
+      // A failed turn parked cards it can no longer answer; folder and site approvals stay
+      // because the sandbox, not the turn, waits on them.
+      releaseTurnControls()
+    }
     if (event.type === 'message.complete') {
       // Any turn ends this way, not only the one an unconfirmed prompt started: the pending
       // record stays until its ACK, a confirming attach, or the reader copies or dismisses it.
       clearTimeout(interruptTimer)
-      controls.value = []
       setSessionActivity(id, null)
       void refreshNuxtData('sessions')
     }
@@ -324,6 +390,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
         controls.value = own
         model.value = String(snapshot.info?.model ?? 'hermes-agent')
         attached.value = true
+        attachRetries = 0
         const snapshotActive = Boolean(snapshot.running || snapshot.inflight?.streaming || snapshot.queued)
         if (snapshotActive) {
           recovering.value = true
@@ -407,8 +474,18 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // landed after the attach went stale (or failed) does.
       const queued = pendingAttach && (generation !== attachGeneration || !attached.value)
       pendingAttach = false
+      // Missing frames named by a replay gap are repaired by one more resume of this chat.
+      // A stale attach leaves the flag to the attach that replaced it.
+      const gap = replayGap && generation === attachGeneration
+      if (generation === attachGeneration) replayGap = false
       if (queued && !disposed && started && toValue(enabled)) void attach()
-      else scheduleRecovery()
+      else if (gap && !disposed && started && toValue(enabled)) void attach()
+      else {
+        scheduleRecovery()
+        // The socket is still up, so a failed resume may just have lost a race. Retry on a
+        // bounded ladder; once it is spent the reconnect notice keeps the manual Retry.
+        scheduleAttachRetry()
+      }
     }
   }
 
@@ -432,6 +509,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     clearTimeout(interruptTimer)
     clearTimeout(recoveryTimer)
     recoveryTimer = undefined
+    clearAttachRetry()
     setSessionActivity(id, null)
   }
 
@@ -445,6 +523,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       }
       return
     }
+    // A new socket is a new resume: the old ladder says nothing about this one.
+    clearAttachRetry()
+    attachRetries = 0
     if (attaching) {
       pendingAttach = true
       return
@@ -496,7 +577,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (event.type === 'error') error.value = new Error(String((event.payload as { message?: unknown })?.message ?? 'Gateway reported an error'))
       return
     }
-    if (event.session_id !== runtimeId && event.session_id !== id) return
+    // A replay keyed by the runtime a reconnect replaced was still observed for this chat:
+    // accept it while the attach that will adopt the new runtime is in flight, or its
+    // terminal frame and its error are dropped on the floor.
+    const accepted = event.session_id === runtimeId || event.session_id === id
+      || ((hydrating.value || resuming) && event.session_id === replayId)
+    if (!accepted) return
     if (event.type === 'request.cancel') {
       const requestId = (event.payload as { id?: string } | undefined)?.id
       controls.value = controls.value.filter(control => control.id !== requestId)
@@ -504,8 +590,24 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       return
     }
     if (event.type === 'session.info' || event.type === 'session.usage') {
-      const payload = event.payload as { model?: unknown } | undefined
+      const payload = event.payload as { model?: unknown, running?: unknown } | undefined
       if (typeof payload?.model === 'string') model.value = payload.model
+      if (event.type === 'session.info') {
+        // The agent loop's finally block reports idle even when the terminal event was lost
+        // to a gap, so it is the only turn end some turns ever deliver.
+        if (payload?.running === true) turnLive = true
+        else if (payload?.running === false && !hydrating.value) {
+          // A recovering chat keeps its live rows: it needs the full resume path a replayed
+          // terminal would take, not a local settle.
+          if (recovering.value) void attach()
+          else if (!lostTurnTimer) {
+            lostTurnTimer = setTimeout(() => {
+              lostTurnTimer = undefined
+              if (!disposed) settleLostTurn()
+            }, LOST_TURN_DELAY_MS)
+          }
+        }
+      }
       return
     }
     if (event.type === 'session.title') {
@@ -513,10 +615,19 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       return
     }
     if (event.type === 'session.replay_gap') {
-      if (!hydrating.value) invalidateGateway('Conversation snapshot required')
+      // Only this chat's view lost frames; dropping the shared socket would take every other
+      // conversation with it. Resume this session again instead.
+      if (attaching || hydrating.value) replayGap = true
+      else void attach()
       return
     }
 
+    if (event.type === 'message.start' || event.type === 'message.delta') turnLive = true
+    // Any turn frame after an idle report means the turn is still ending (or running) on its own.
+    if (isTurnActivity(event) || event.type === 'error') {
+      clearTimeout(lostTurnTimer)
+      lostTurnTimer = undefined
+    }
     if (event.type === 'message.start' || event.type === 'message.complete' || event.type === 'error') recoveryActivity.value = ''
     if (event.type === 'tool.start') {
       const payload = event.payload as { name?: unknown } | undefined
@@ -678,6 +789,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     if (!transport && !attachments.length) return false
     // Invalidate a pending idle repair before even asynchronous file staging begins.
     turnGeneration++
+    // Nothing has proved this turn live yet; until it does, `running: false` is a pre-start
+    // report and may not settle the turn.
+    turnLive = false
+    turnArmedAt = Date.now()
     // Pin the send to the runtime it started on: a drop mid-staging must not stage into one
     // session and submit into another.
     const targetSession = runtimeId
@@ -803,6 +918,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   function settleTurn() {
     if (!['submitted', 'streaming'].includes(status.value)) return
     turnGeneration++
+    turnLive = false
+    turnArmedAt = undefined
     const next = { ...state.value, status: 'ready' as const, activeId: null }
     closeOpenParts(next, 'interrupted')
     state.value = next
@@ -879,6 +996,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   })
 
   onBeforeUnmount(() => {
+    clearTimeout(lostTurnTimer)
     disposed = true
     clearTimeout(interruptTimer)
     stop()

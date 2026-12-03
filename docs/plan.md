@@ -206,7 +206,10 @@ newer recovery races are harness-tested only):
   `approval.cancelled` is a broadcast: its `stored_session_id`/`session_id` must name this chat
   before the listed request ids lose their cards.
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
-  server-request replay. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
+  server-request replay. A resume that fails while the socket stays up is retried by itself on a
+  1/2/4/8 s ladder (four tries, only while connected and never stacked on a queued connect or the
+  reconnect flow); a successful attach or a fresh socket resets it, and after the ladder the
+  reconnect notice keeps the manual Retry. `submission_id` is not sent, because 0.22.5 rejects it as extra input;
   an unconfirmed submit is surfaced as uncertain — an attachments-only turn shows the banner
   too, with no draft to copy — and never retried automatically. The `sessionStorage` record
   (`shared/pending-prompt.ts`) holds the shown text, the transport prompt and the newest stored
@@ -253,6 +256,19 @@ newer recovery races are harness-tested only):
   probes `session.active_list`; a confirmed busy runtime leaves history alone unless the saved
   read failed, in which case the probe repairs that history in place with no resume. A terminal
   event, an idle or missing runtime, a failed probe, or a manual check triggers resume + REST.
+- A `session.info` heartbeat with `running: false` is the turn end when `message.complete` was
+  lost. A turn the backend proved live (a start, a delta or a running heartbeat) settles on it
+  2 s later unless a turn frame arrives first (the report often precedes the terminal event), and saved history is repaired in place, without a resume; a submit whose first event has not
+  arrived waits out a 15 s pre-start grace (an armed turn that never goes live still settles past
+  it), and a heartbeat for a session that was never busy changes nothing. While recovering, the
+  same idle heartbeat takes the full attach path. That settle drops the approval and clarify cards
+  the turn parked, and so does an `error` for this session; approvals whose kind is `access` or
+  `network` stay, because the sandbox, not the turn, waits on them.
+- A `session.replay_gap` naming this chat resumes only this chat: the shared socket keeps serving
+  every other conversation instead of being dropped for all of them. One that arrives mid-attach
+  or mid-hydration is remembered and re-attached once that attach ends. While hydrating, frames
+  whose `session_id` is the runtime a reconnect replaced (`replayId`) are accepted as this chat's,
+  so a replayed `message.complete` or `error` is not dropped by the runtime-id filter.
 - A history error is repaired without a reattach, idle or not. `repairHistory` on an attached chat
   calls `fetchHistoryPage` directly: it does not reattach, set hydration, bump the attach/runtime
   generations, write the shared history cache or buffer events. It is single-flight and defers
@@ -545,13 +561,16 @@ scope 3 (UI) are not started and not certified.
   chat presentation layer (`tests/chat-presentation.test.ts`), including a group that keeps its
   id while an older page joins its front and distinct ids for several kept groups in one turn.
   `tests/gateway-harness.ts` runs the real chat and connection composables over a scripted
-  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (65) covers cold
+  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (83) covers cold
   attach, reconnect and reattach, held/shown request ownership, pending-prompt recovery, Stop
   generations, the history timeout, unique live ids, an idle history outage that stays
   sendable/retryable, received-reply proof priority/one-to-one/replay identity, proof after an
-  older page, and the idle-repair guard set — single-flight, deferred sends/staging/streams,
+  older page, the idle-repair guard set — single-flight, deferred sends/staging/streams,
   stale success/failure rejection, runtime replacement, ACK protection and the no-false-banner
-  REST-failure path; `tests/gateway-connection.test.ts` (4) covers a socket closing before or
+  REST-failure path — plus a lost terminal settled by the idle heartbeat (and its pre-start
+  grace), the bounded attach-retry ladder, a per-chat replay gap, the replay-id acceptance during
+  hydration, and turn-end card clearing that keeps `access`/`network` approvals;
+  `tests/gateway-connection.test.ts` (7) covers a socket closing before or
   after open but before the greeting, ladder reset and close-reason isolation;
   `tests/server-requests.test.ts` (3) covers ownership classes, claiming/deduping held requests
   and `approval.cancelled` identity.

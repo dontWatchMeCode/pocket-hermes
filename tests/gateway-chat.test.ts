@@ -253,14 +253,36 @@ test('approval.cancelled removes only this chat\'s cards', async (t) => {
   assert.deepEqual(chat.controls.value, [])
 })
 
-test('another chat\'s replay gap does not drop the socket', async (t) => {
-  const { dispose } = await mountChat()
+test('a replay gap re-attaches only the chat it names', async (t) => {
+  const { chat, dispose } = await mountChat()
   t.after(dispose)
   await drain()
   sockets[0]!.event({ type: 'session.replay_gap', session_id: 'other', payload: {} })
+  await drain()
+  assert.equal(calls('session.resume').length, 1)
   assert.equal(sockets[0]!.readyState, 1)
   sockets[0]!.event({ type: 'session.replay_gap', session_id: 'runtime', payload: {} })
-  assert.equal(sockets[0]!.readyState, 3)
+  await drain()
+  assert.equal(sockets[0]!.readyState, 1)
+  assert.equal(calls('session.resume').length, 2)
+  assert.equal(chat.ready.value, true)
+})
+
+test('a replay gap during hydration re-attaches once that attach ends', async (t) => {
+  const history = deferred<HistoryPage>()
+  harness.history = () => history.promise
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.event({ type: 'session.replay_gap', session_id: 'runtime', payload: {} })
+  assert.equal(calls('session.resume').length, 1)
+  assert.equal(sockets[0]!.readyState, 1)
+  harness.history = async () => page()
+  history.resolve(page())
+  await drain()
+  assert.equal(calls('session.resume').length, 2)
+  assert.equal(chat.ready.value, true)
+  assert.equal(sockets[0]!.readyState, 1)
 })
 
 const unconfirmed = JSON.stringify({ text: 'NEVER ACCEPTED', prompt: 'NEVER ACCEPTED', after: 0 })
@@ -1324,4 +1346,175 @@ test('a repair never matches the live bubble against an earlier reply', async (t
   await drain()
   const live = chat.messages.value.filter(message => !isStoredId(message.id))
   assert.deepEqual(live.map(message => [message.role, messageText(message)]), [['user', 'again'], ['assistant', 'Sure']])
+})
+
+test('a lost message.complete is settled by the idle heartbeat and history repaired', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let reads = 0
+  harness.history = async () => {
+    reads++
+    return page([userRow('1', 'Go'), assistantRow('2', 'Finished')])
+  }
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Finished' } })
+  assert.equal(chat.status.value, 'streaming')
+  // The agent loop's finally block reports idle even though no terminal event arrived.
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  await drain()
+  // The terminal event may still be on its way: nothing settles at once.
+  assert.equal(chat.status.value, 'streaming')
+  t.mock.timers.tick(2_000)
+  await drain()
+  assert.equal(chat.status.value, 'ready')
+  assert.equal(chat.recovering.value, false)
+  // No resume: the runtime is healthy, only saved history needed a repair.
+  assert.equal(calls('session.resume').length, 1)
+  assert.equal(reads, 2)
+  assert.deepEqual(chat.messages.value.map(message => message.id), ['1', '2'])
+})
+
+test('an idle heartbeat just before the terminal event keeps the live reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Done' } })
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'Done' } })
+  t.mock.timers.tick(2_000)
+  await drain()
+  assert.equal(chat.status.value, 'ready')
+  assert.equal(chat.recovering.value, false)
+  assert.equal(calls('session.resume').length, 1)
+  assert.equal(chat.messages.value.at(-1)?.parts[0]?.type === 'text' && chat.messages.value.at(-1)!.parts[0].text, 'Done')
+})
+
+test('an idle heartbeat before the turn starts does not settle the submit', async (t) => {
+  let reads = 0
+  harness.history = async () => {
+    reads++
+    return page()
+  }
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  assert.equal(chat.status.value, 'submitted')
+  // The backend reports idle until the agent loop spins up; the submit is still pending.
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  await drain()
+  assert.equal(chat.status.value, 'submitted')
+  assert.equal(reads, 1)
+})
+
+test('a failed resume retries attach on its own while the socket stays up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let fail = true
+  gateway((socket, id) => {
+    if (!fail) return runtime
+    queueMicrotask(() => socket.receive({ id, error: { code: -32000, message: 'resume failed' } }))
+    return undefined
+  })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  assert.equal(chat.attached.value, false)
+  assert.equal(chat.reconnecting.value, true)
+  const initial = calls('session.resume').length
+  t.mock.timers.tick(1_000)
+  await drain()
+  assert.equal(calls('session.resume').length, initial + 1)
+  fail = false
+  t.mock.timers.tick(2_000)
+  await drain()
+  assert.equal(calls('session.resume').length, initial + 2)
+  assert.equal(chat.attached.value, true)
+  assert.equal(chat.ready.value, true)
+  assert.equal(chat.reconnecting.value, false)
+  assert.equal(sockets.length, 1)
+})
+
+test('attach retries stop after the ladder and keep the manual Retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  gateway((socket, id) => {
+    queueMicrotask(() => socket.receive({ id, error: { code: -32000, message: 'resume failed' } }))
+    return undefined
+  })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  const initial = calls('session.resume').length
+  assert.ok(initial >= 1)
+  for (const delay of [1_000, 2_000, 4_000, 8_000]) {
+    t.mock.timers.tick(delay)
+    await drain()
+  }
+  assert.equal(calls('session.resume').length, initial + 4)
+  t.mock.timers.tick(60_000)
+  await drain()
+  assert.equal(calls('session.resume').length, initial + 4)
+  assert.equal(chat.attached.value, false)
+  assert.equal(chat.reconnecting.value, true)
+  assert.match(chat.error.value?.message ?? '', /resume failed/)
+})
+
+test('a failed turn clears its approval and clarify cards', async (t) => {
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.receive(approval('mine', 'runtime'))
+  sockets[0]!.receive({ id: 'question', method: 'clarify', params: { session_id: 'runtime', questions: [{ qid: 'q1', question: 'Which?' }] } })
+  await drain()
+  assert.equal(chat.controls.value.length, 2)
+  sockets[0]!.event({ type: 'error', session_id: 'runtime', payload: { message: 'provider failed' } })
+  await drain()
+  assert.deepEqual(chat.controls.value, [])
+  assert.equal(chat.status.value, 'error')
+  assert.equal(chat.error.value?.message, 'provider failed')
+})
+
+test('a completion keeps approvals that outlive the turn', async (t) => {
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.receive({ id: 'folder', method: 'approval', params: { session_id: 'runtime', kind: 'access', path: '/srv/data' } })
+  sockets[0]!.receive({ id: 'site', method: 'approval', params: { session_id: 'runtime', kind: 'network', host: 'example.com' } })
+  sockets[0]!.receive(approval('command', 'runtime'))
+  await drain()
+  assert.equal(chat.controls.value.length, 3)
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'Done' } })
+  await drain()
+  assert.deepEqual(chat.controls.value.map(control => control.id), ['folder', 'site'])
+})
+
+test('a replayed frame from the runtime a reconnect replaced is buffered while hydrating', async (t) => {
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  let answer = () => {}
+  let first = true
+  gateway((socket, id) => {
+    if (!first) return { session_id: 'replacement', info: {} }
+    first = false
+    answer = () => socket.receive({ id, result: { session_id: 'replacement', info: {} } })
+    return undefined
+  })
+  sockets[0]!.event({ type: 'session.reclaimed', payload: { session_id: 'runtime', stored_session_id: 'saved' } })
+  await drain()
+  assert.equal(calls('session.resume').length, 2)
+  // The replay is keyed by the runtime the reconnect replaced, not the one being resumed.
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'Old runtime final' } })
+  assert.equal(chat.recovering.value, true)
+  answer()
+  await drain()
+  assert.equal(chat.ready.value, true)
+  assert.deepEqual(chat.unsavedReplies.value.map(reply => reply.text), ['Old runtime final'])
 })
