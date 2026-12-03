@@ -1085,3 +1085,31 @@ test('snapshot proof during a history outage still leaves an in-flight submit to
   assert.equal(await sending, true)
   assert.equal(storage.has('hermes-pending-saved'), false)
 })
+
+test('a steer reaches the running turn and stays; a refused one is taken back', async (t) => {
+  let verdict = 'queued'
+  harness.server = (_socket, frame) => {
+    if (frame.method === 'client.capabilities') return { declines_not_shown: true }
+    if (frame.method === 'session.resume') return runtime
+    if (frame.method === 'session.steer') return { status: verdict, text: (frame.params as { text: string }).text }
+    return {}
+  }
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  // Idle: nothing to steer.
+  assert.equal(await chat.steer('too early'), false)
+  assert.equal(calls('session.steer').length, 0)
+  await chat.sendMessage({ text: 'Go' })
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Working', offset: 0, segment: 0 } })
+  assert.equal(await chat.steer('use pnpm'), true)
+  assert.deepEqual(calls('session.steer')[0]?.params, { session_id: 'runtime', text: 'use pnpm' })
+  const last = chat.messages.value.at(-1)
+  assert.equal(last?.role, 'user')
+  assert.equal(last?.parts[0]?.type === 'text' && last.parts[0].text, 'use pnpm')
+  verdict = 'rejected'
+  assert.equal(await chat.steer('too late'), false)
+  // The prompt and the accepted steer; the refused one is gone.
+  assert.deepEqual(chat.messages.value.filter(message => message.role === 'user').map(message => message.parts[0]?.type === 'text' && message.parts[0].text), ['Go', 'use pnpm'])
+})

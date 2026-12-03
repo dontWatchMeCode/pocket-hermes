@@ -3,7 +3,7 @@ import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { ComposerAttachment } from './useChatAttachments'
 import { attachmentRequest, IMAGE_ONLY_PROMPT, MAX_ATTACHMENT_DATA_URL, promptWithAttachments, userRowText } from '~~/shared/attachments'
 import { afterAnswer } from '~~/shared/clarify'
-import { applyGatewayEvent, closeOpenParts, isTurnActivity, transcriptState } from '~~/shared/gateway-transcript'
+import { applyGatewayEvent, closeOpenParts, dropSteer, isTurnActivity, steerTurn, transcriptState } from '~~/shared/gateway-transcript'
 import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type HistoryPage } from '~~/shared/chat'
 import { randomId } from '~~/shared/ids'
 import { latestStoredId, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
@@ -708,6 +708,27 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     }
   }
 
+  /**
+   * Steer the running turn: the model reads the text after its current tool, without being
+   * interrupted. False when it could not be delivered (the turn already ended, or a refusal);
+   * the caller keeps the words.
+   */
+  async function steer(text: string): Promise<boolean> {
+    const words = text.trim()
+    if (!words || !attached.value || !runtimeId || !['submitted', 'streaming'].includes(status.value)) return false
+    const key = randomId()
+    // Shown at once, where it lands in the reply; taken back if the gateway refuses it.
+    state.value = steerTurn(state.value, key, words)
+    try {
+      const result = await gatewayRequest<{ status?: string }>('session.steer', { session_id: runtimeId, text: words }, 20_000)
+      if (result.status === 'queued' || result.status === 'redirected') return true
+    } catch (cause) {
+      error.value = new Error(cause instanceof Error ? cause.message : 'Could not steer the reply')
+    }
+    state.value = dropSteer(state.value, key)
+    return false
+  }
+
   /** End a turn locally: nothing it started may keep spinning. */
   function settleTurn() {
     if (!['submitted', 'streaming'].includes(status.value)) return
@@ -790,5 +811,5 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     setSessionActivity(id, null)
   })
 
-  return { messages, status, error, historyError, historyPending, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
+  return { messages, status, error, historyError, historyPending, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, steer, detachAttachment, runtimeSession, stop: interrupt, approve, answer, retry }
 }

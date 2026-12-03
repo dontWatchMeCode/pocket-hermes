@@ -163,7 +163,7 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     case 'message.complete': {
       // Final text is authoritative for the final segment, not earlier commentary. A complete
       // with no text for a turn this client never saw start must not open an empty bubble.
-      if (typeof payload.text === 'string' && payload.text) {
+      if (typeof payload.text === 'string' && payload.text && !streamedBeforeSteer(next, payload.text)) {
         const message = assistant()
         const last = message.parts.at(-1)
         const final = { type: 'text' as const, text: payload.text, state: 'done' as const }
@@ -203,14 +203,50 @@ export function closeOpenParts(state: TranscriptState, toolState: 'interrupted' 
   })
 }
 
+const STEER_PREFIX = 'steer-'
+
+export function isSteerRow(message: ChatMessage) {
+  return message.role === 'user' && message.id.startsWith(STEER_PREFIX)
+}
+
+/**
+ * Show a steer where it landed: after what the turn has streamed so far. The live bubble is
+ * closed, so the rest of the reply opens a new one below the steer; a tool still running in
+ * the closed bubble finishes there (a steer does not start a turn, see `turnStart`).
+ */
+export function steerTurn(state: TranscriptState, key: string, text: string): TranscriptState {
+  const row: ChatMessage = { id: `${STEER_PREFIX}${key}`, role: 'user', parts: [{ type: 'text', text }] }
+  const next: TranscriptState = { ...state, messages: [...state.messages, row], activeId: null }
+  // Settle streaming text, not tools: the closed bubble's prose is done, its calls are not.
+  next.messages = next.messages.map(message => message.id === state.activeId
+    ? { ...message, parts: message.parts.map(part => (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming' ? { ...part, state: 'done' as const } : part) }
+    : message)
+  return next
+}
+
+/** A turn that ends right after a steer repeats text the bubble above the steer already has. */
+function streamedBeforeSteer(state: TranscriptState, text: string) {
+  if (state.activeId) return false
+  const last = state.messages.findLastIndex(message => !isSteerRow(message))
+  const message = state.messages[last]
+  if (last === state.messages.length - 1 || message?.role !== 'assistant') return false
+  const part = message.parts.findLast(part => part.type === 'text')
+  return part?.type === 'text' && part.text === text
+}
+
+/** Take back a steer the gateway refused. */
+export function dropSteer(state: TranscriptState, key: string): TranscriptState {
+  return { ...state, messages: state.messages.filter(message => message.id !== `${STEER_PREFIX}${key}`) }
+}
+
 /**
  * The current turn's rows start after its prompt. A queued prompt kept below the live bubble
- * does not start it.
+ * does not start it, and neither does a steer.
  */
 function turnStart(state: TranscriptState) {
   const live = state.messages.findIndex(message => message.id === state.activeId)
   const end = live < 0 ? state.messages.length : live
-  return state.messages.findLastIndex((message, index) => index < end && message.role === 'user') + 1
+  return state.messages.findLastIndex((message, index) => index < end && message.role === 'user' && !isSteerRow(message)) + 1
 }
 
 function toolOutcome(payload: Record<string, unknown>): Pick<ToolActivity, 'output' | 'state' | 'duration'> {

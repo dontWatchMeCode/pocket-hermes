@@ -2,7 +2,8 @@
 import { attachmentDisplayName, messageAttachments } from '~~/shared/attachments'
 import { isImageMediaPath } from '~~/shared/media'
 
-const props = defineProps<{ text: string }>()
+/** `steer`: sent mid-turn; the model reads it after its current tool, not as a new turn. */
+const props = defineProps<{ text: string, steer?: boolean }>()
 
 // Same row shape live and stored: refs become thumbnails and chips, the rest is the bubble.
 const parsed = computed(() => messageAttachments(props.text))
@@ -52,6 +53,10 @@ const lightboxOpen = computed({
         <span class="truncate">{{ attachmentDisplayName(file) }}</span>
       </span>
     </div>
+    <span v-if="steer" class="flex items-center gap-1 px-1 text-xs text-(--chat-muted)">
+      <UIcon name="i-lucide-corner-down-right" class="size-3" />
+      Steer
+    </span>
     <div v-if="parsed.text" class="chat-bubble chat-bubble-user">
       <p class="whitespace-pre-wrap">
         {{ parsed.text }}

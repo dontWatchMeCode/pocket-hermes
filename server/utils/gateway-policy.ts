@@ -22,6 +22,8 @@ export const gatewayMethods = {
   }).strict(),
   'session.resume': z.object({ ...ref, omit_messages: z.literal(true), close_on_disconnect: z.literal(false) }).strict(),
   'session.interrupt': z.object(ref).strict(),
+  // Mid-turn text the model reads after its running tool; the turn is not interrupted.
+  'session.steer': z.object({ ...ref, text: z.string().trim().min(1).max(100_000) }).strict(),
   'session.active_list': z.object({}).strict(),
   'session.events.since': z.object({ ...ref, last_seen: z.number().int().nonnegative(), replay_epoch: z.string().max(200).optional() }).strict(),
   // The deployed 0.22.5 gateway rejects newer fields (submission_id, clarify_batch)
@@ -61,7 +63,7 @@ export const gatewayMethods = {
 
 // Read-only answers these instead of forwarding them; keep it beside the allowlist so a new
 // state-changing method cannot be added without a decision.
-export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'clarify.lock', 'file.attach', 'image.attach', 'image.detach', 'command.dispatch', 'slash.exec'] as const
+export const MUTATION_METHODS = ['prompt.submit', 'session.create', 'session.interrupt', 'session.steer', 'clarify.lock', 'file.attach', 'image.attach', 'image.detach', 'command.dispatch', 'slash.exec'] as const
 
 const envelope = z.object({
   jsonrpc: z.literal('2.0'),

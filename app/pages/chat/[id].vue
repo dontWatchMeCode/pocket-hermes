@@ -39,7 +39,7 @@ async function dropAttachment(id: string) {
   removeAttachment(id)
 }
 const transcript = useTemplateRef<{ toBottom: () => Promise<void> }>('transcript')
-const { messages, status, error, historyPending, historyError, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
+const { messages, status, error, historyPending, historyError, nextOffset, loadingOlder, olderError, loadOlder, recovering, recoveryActivity, queued, unsavedReplies, dismissReply, checkRecovery, attached, ready, model, controls, uncertainPrompt, uncertain, dismissPending, answering, reconnecting, sending, sendMessage, steer, detachAttachment, runtimeSession, stop, approve, answer, retry } = useGatewayChat(id, computed(() => !mock.value))
 
 const {
   open: suggestionsOpen,
@@ -458,6 +458,13 @@ function submit() {
   toBottom()
   input.value = ''
   closeSuggestions()
+  // Mid-turn, words steer the reply instead of waiting for it (files wait: a steer is text only).
+  if (!mock.value && busy.value && !attachments.value.length) {
+    void steer(text).then((steered) => {
+      if (!steered && !input.value) input.value = text
+    })
+    return
+  }
   if (mock.value) {
     mockState.value = {
       ...mockState.value,

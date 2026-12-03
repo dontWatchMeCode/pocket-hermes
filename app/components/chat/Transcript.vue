@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
           class="flex min-w-0"
           :class="row.role === 'user' ? 'justify-end pb-3' : 'pb-6'"
         >
-          <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" />
+          <ChatUserMessage v-if="row.role === 'user'" :text="row.part.text" :steer="row.id.startsWith('steer-')" />
           <div v-else class="chat-bubble">
             <Suspense @resolve="settled(); markdownReady()">
               <ChatComark

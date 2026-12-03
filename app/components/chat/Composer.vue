@@ -45,8 +45,10 @@ watch(() => chips.value.map(item => item.id), (ids) => {
 const locked = computed(() => !!props.disabled || !!props.sending)
 const canAddFiles = computed(() => !!props.canAttach && !locked.value)
 const commandLine = computed(() => !!parseSlashCommand(modelValue.value))
+// Mid-turn, typed words steer the reply; files wait for the turn to end.
+const steering = computed(() => busy.value && !commandLine.value && !!modelValue.value.trim() && !chips.value.length)
 const canSend = computed(() => !locked.value
-  && (commandLine.value || !busy.value)
+  && (commandLine.value || steering.value || !busy.value)
   && (!!modelValue.value.trim() || chips.value.length > 0))
 const suggestionRows = computed(() => props.suggestions ?? [])
 
@@ -331,15 +333,16 @@ onBeforeUnmount(() => {
           class="relative size-8 justify-center rounded-full tap-target"
           @click="emit('stop')"
         />
-        <!-- Mid-turn, a slash command can still run: Send joins Stop instead of replacing it. -->
+        <!-- Mid-turn, a slash command or a steer can still go: Send joins Stop instead of replacing it. -->
         <UButton
-          v-if="!busy || commandLine"
+          v-if="!busy || commandLine || steering"
           type="submit"
           :icon="sending ? undefined : 'i-lucide-arrow-up'"
           color="neutral"
           size="sm"
           square
-          aria-label="Send"
+          :aria-label="steering ? 'Steer' : 'Send'"
+          :title="steering ? 'Steer the reply' : undefined"
           class="relative size-8 justify-center rounded-full tap-target bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :disabled="!canSend"
         >

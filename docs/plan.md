@@ -120,6 +120,12 @@ newer recovery races are harness-tested only):
   A completion response that lands after a newer query or a dismissal is discarded.
   The start page completes session-less; its first line (prompt or command) runs on the new
   chat once it is attached and its history is applied, not merely on attach.
+- Steer: mid-turn, typed text (no files, not a slash command) goes out with Enter as
+  `session.steer`; the model reads it after its running tool, without an interrupt. The steer
+  shows under what has streamed, marked "Steer", and the reply continues in a new bubble below
+  it; a running tool still finishes in the bubble above. A refused steer is taken back and the
+  words return to the composer. Unverified: whether Hermes stores a steer as its own user row
+  (the desktop app treats it as text injected into a tool result).
   `/new`, `/clear`, `/reset` navigate; `/stop` runs locally and also works mid-turn; everything
   else goes through `command.dispatch`, falling back to `slash.exec` when the gateway says it
   is not a quick/plugin/skill command. `exec`/`plugin` output appears in a dismissible panel
