@@ -112,9 +112,9 @@ function stateLabel(state: string) {
         <UButton
           ref="searchButton"
           color="neutral"
-          variant="subtle"
+          variant="ghost"
           icon="i-lucide-search"
-          class="size-10 shrink-0 justify-center rounded-full"
+          class="size-10 shrink-0 justify-center rounded-full bg-white/5"
           aria-label="Search chats"
           @click="openSearch"
         />
