@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="locked || chips.length >= MAX_ATTACHMENTS"
           aria-label="Attach files"
-          class="size-10 justify-center rounded-full"
+          class="relative size-8 justify-center rounded-full tap-target"
           @click="fileInput?.click()"
         />
         <textarea
@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
           :aria-activedescendant="suggestionsOpen && suggestionRows.length
             ? `composer-suggestion-${suggestionIndex}`
             : undefined"
-          class="max-h-[min(200px,calc(var(--app-height)*0.25))] min-h-10 flex-1 resize-none bg-transparent py-2 text-[16px] leading-6 outline-none transition-opacity placeholder:text-neutral-400"
+          class="max-h-[min(200px,calc(var(--app-height)*0.25))] min-h-8 flex-1 resize-none bg-transparent py-1 text-[16px] leading-6 outline-none transition-opacity placeholder:text-neutral-400"
           :class="locked && 'opacity-60'"
           data-testid="composer-input"
           @keyup="onKeyup"
@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
           size="sm"
           :disabled="locked"
           aria-label="Stop"
-          class="size-10 justify-center rounded-full"
+          class="relative size-8 justify-center rounded-full tap-target"
           @click="emit('stop')"
         />
         <!-- Mid-turn, a slash command can still run: Send joins Stop instead of replacing it. -->
@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
           size="sm"
           square
           aria-label="Send"
-          class="size-10 justify-center rounded-full bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
+          class="relative size-8 justify-center rounded-full tap-target bg-white text-black hover:bg-white/90 disabled:bg-white/20 disabled:text-black/50"
           :disabled="!canSend"
         >
           <LoadingIndicator v-if="sending" class="size-4" />
