@@ -19,6 +19,13 @@ export function transcriptState(messages: ChatMessage[] = []): TranscriptState {
   return { messages, status: 'ready', activeId: null, error: '', segment: 0, segmentStart: 0, segmentBase: 0, sealed: false }
 }
 
+type TextPart = Extract<ChatMessage['parts'][number], { type: 'text' }>
+
+/** Streaming reflows whitespace, so comparisons use what the reader sees, not raw bytes. */
+const normalizeWs = (value: string) => value.replace(/\s+/g, ' ').trim()
+const textParts = (message: ChatMessage) => message.parts.filter((part): part is TextPart => part.type === 'text')
+const textOf = (message: ChatMessage) => normalizeWs(textParts(message).map(part => part.text).join(''))
+
 export function isTurnActivity(event: GatewayEvent): boolean {
   return ['message.start', 'message.delta', 'message.interim', 'message.complete',
     'reasoning.delta', 'thinking.delta', 'reasoning.available', 'tool.start', 'tool.complete'].includes(event.type)
@@ -95,6 +102,76 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     }
     next.sealed = false
   }
+  /** The live bubble, else the turn's last reply bubble: a steer closes the bubble, not the turn. */
+  function reply() {
+    const live = next.messages.find(message => message.id === next.activeId)
+    if (live) return live
+    const start = turnStart(next)
+    const index = next.messages.findLastIndex((message, at) => at >= start && message.role === 'assistant')
+    return index < 0 ? undefined : next.messages[index]
+  }
+  /** Store a message's new parts, keeping the rest of the transcript referentially stable. */
+  function write(message: ChatMessage, parts: ChatMessage['parts']) {
+    const index = next.messages.indexOf(message)
+    if (index < 0) next.messages.push({ ...message, parts })
+    else next.messages[index] = { ...message, parts }
+  }
+  function withText(message: ChatMessage, part: TextPart, text: string) {
+    write(message, message.parts.map(item => (item === part ? { ...part, text, state: 'done' as const } : item)))
+  }
+  /**
+   * A healthy final states the final segment. When that segment is already on screen — an
+   * interim sealed it, or a replay re-sent it — settle it instead of painting it twice.
+   */
+  function settleFinal(value: string) {
+    const message = reply()
+    const last = message && textParts(message).at(-1)
+    if (message && last) {
+      const final = normalizeWs(value)
+      const shown = normalizeWs(last.text)
+      // A cumulative final for the whole bubble is already on screen.
+      if (textOf(message) === final) return
+      if (shown && shown === final) return
+      if (shown && final.startsWith(shown)) {
+        withText(message, last, value)
+        return
+      }
+    }
+    const target = next.messages.find(item => item.id === next.activeId) ?? assistant()
+    const tail = target.parts.at(-1)
+    const part: TextPart = { type: 'text', text: value, state: 'done' }
+    const parts = !next.sealed && tail?.type === 'text' ? [...target.parts.slice(0, -1), part] : [...target.parts, part]
+    write(target, parts)
+  }
+  /**
+   * A stop's completion carries every token the turn retained, not the last segment. Stop has
+   * already settled what was painted and dropped the deltas after it, so the buffer may only
+   * extend what the reader saw: a shorter or merely different text must never replace it.
+   */
+  function extendRetained(value: string) {
+    const message = reply()
+    if (!message) {
+      const created = assistant()
+      write(created, [{ type: 'text', text: value, state: 'done' }])
+      return
+    }
+    const parts = textParts(message)
+    if (!parts.length) {
+      write(message, [...message.parts, { type: 'text', text: value, state: 'done' }])
+      return
+    }
+    const final = normalizeWs(value)
+    if (!final || textOf(message).includes(final)) return
+    const tail = parts.at(-1)!
+    const raw = parts.map(part => part.text).join('')
+    if (value.startsWith(raw) && value.length > raw.length) {
+      // Only the missing tail lands in the last part; the rest is already on screen.
+      withText(message, tail, tail.text + value.slice(raw.length))
+      return
+    }
+    // A single part can still be replaced wholesale when the buffer extends it verbatim.
+    if (parts.length === 1 && value.startsWith(tail.text) && value.length > tail.text.length) withText(message, tail, value)
+  }
   switch (event.type) {
     case 'message.start':
       next.status = 'streaming'
@@ -107,15 +184,25 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       else if (typeof payload.text === 'string') text('text', payload.text, typeof payload.offset === 'number' ? payload.offset : undefined, typeof payload.segment === 'number' ? payload.segment : undefined)
       break
     case 'reasoning.delta':
-    case 'thinking.delta':
     case 'reasoning.available':
       next.status = 'streaming'
       if (typeof payload.text === 'string') text('reasoning', payload.text)
       break
-    case 'message.interim':
-      if (!payload.already_streamed && typeof payload.text === 'string') text('text', payload.text)
+    case 'thinking.delta':
+      // Hermes uses thinking.delta for spinner/status rewrites, never transcript reasoning.
+      next.status = 'streaming'
+      break
+    case 'message.interim': {
+      if (!payload.already_streamed && typeof payload.text === 'string') {
+        // A re-delivered interim can arrive with already_streamed false; identical text is
+        // the same sealed segment, not a second one.
+        const message = next.messages.find(item => item.id === next.activeId)
+        const last = message && textParts(message).at(-1)
+        if (!last || normalizeWs(last.text) !== normalizeWs(payload.text)) text('text', payload.text)
+      }
       next.sealed = true
       break
+    }
     case 'tool.start':
     case 'tool.complete': {
       const callId = String(payload.tool_id ?? '')
@@ -161,19 +248,28 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       break
     }
     case 'message.complete': {
+      const status = payload.status
+      const partial = payload.partial === true
+      const text = typeof payload.text === 'string' ? payload.text : ''
+      // A failed turn's `text` is the error string, not a reply: it is surfaced as the error.
+      const failed = status === 'error' && !partial
       // Final text is authoritative for the final segment, not earlier commentary. A complete
       // with no text for a turn this client never saw start must not open an empty bubble.
-      if (typeof payload.text === 'string' && payload.text && !streamedBeforeSteer(next, payload.text)) {
-        const message = assistant()
-        const last = message.parts.at(-1)
-        const final = { type: 'text' as const, text: payload.text, state: 'done' as const }
-        if (!next.sealed && last?.type === 'text') message.parts[message.parts.length - 1] = final
-        else message.parts.push(final)
+      if (text && !failed && !streamedBeforeSteer(next, text)) {
+        const shown = reply()
+        // The backend says every word is already on screen; a bubble that missed the deltas
+        // (reconnect) still has to take the text.
+        const reused = payload.response_reused === true && shown !== undefined && textOf(shown).includes(normalizeWs(text))
+        if (!reused) {
+          if (status === 'interrupted' || partial) extendRetained(text)
+          else settleFinal(text)
+        }
       }
-      closeOpenParts(next, payload.status === 'interrupted' ? 'interrupted' : 'unavailable')
-      next.status = payload.status === 'error' ? 'error' : 'ready'
+      closeOpenParts(next, status === 'interrupted' ? 'interrupted' : 'unavailable')
+      next.status = status === 'error' ? 'error' : 'ready'
       // Keep a gap warning raised during the turn; only a real failure message replaces it.
       if (typeof payload.error === 'string' && payload.error) next.error = payload.error
+      else if (failed && text) next.error = text
       next.activeId = null
       break
     }
