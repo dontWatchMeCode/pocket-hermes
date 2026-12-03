@@ -253,7 +253,6 @@ onBeforeUnmount(() => {
           <UIcon
             v-else
             :name="item.kind === 'image' ? 'i-lucide-image-off' : 'i-lucide-file-text'"
-            mode="svg"
             class="mx-1 size-4 shrink-0 text-neutral-400"
           />
           <div class="min-w-0">
