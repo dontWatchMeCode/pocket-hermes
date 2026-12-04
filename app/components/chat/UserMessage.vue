@@ -38,7 +38,7 @@ const lightboxOpen = computed({
           :src="image.src"
           :alt="image.name"
           loading="lazy"
-          class="max-h-60 max-w-full object-cover"
+          class="h-48 max-w-full object-cover"
         />
       </button>
     </div>

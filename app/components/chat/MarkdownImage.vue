@@ -6,18 +6,22 @@ defineOptions({ inheritAttrs: false })
 const props = defineProps<{ src?: string, alt?: string }>()
 const image = useTemplateRef<HTMLImageElement>('image')
 const failed = ref(false)
+const loaded = ref(false)
 const name = computed(() => props.alt?.trim() || 'Image')
 
 watch(() => props.src, () => {
   failed.value = false
+  loaded.value = false
 })
-// An image that failed before this component listened (cache, hydration) never fires error.
+// An image that settled before this component listened (cache, hydration) fires neither event.
 // `decode()` rather than `naturalWidth`: an SVG without intrinsic size has none, yet loaded.
 onMounted(() => {
   const element = image.value
   if (!element?.complete) return
   const src = props.src
-  element.decode().catch(() => {
+  element.decode().then(() => {
+    if (props.src === src) loaded.value = true
+  }, () => {
     if (props.src === src) failed.value = true
   })
 })
@@ -43,6 +47,8 @@ onMounted(() => {
     v-bind="$attrs"
     :src
     :alt
+    :class="loaded ? 'enter-fade' : 'media-loading animate-pulse'"
+    @load="loaded = true"
     @error="failed = true"
   >
 </template>

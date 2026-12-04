@@ -257,6 +257,16 @@ html.dark .shiki span {
   vertical-align: middle;
 }
 
+/* An image still loading has no intrinsic size: hold a box so the row doesn't jump when it lands. */
+@utility media-loading {
+  display: inline-block;
+  min-width: 10rem;
+  min-height: 10rem;
+  background: var(--chat-user);
+  color: transparent;
+  vertical-align: middle;
+}
+
 /* One line per tool call or thought; opens to the full input/result or text. */
 @utility activity-row-summary {
   display: flex;
