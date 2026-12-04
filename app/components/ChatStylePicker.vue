@@ -32,7 +32,7 @@ const isDefault = computed(() => current.value?.icon === DEFAULT_CHAT_STYLE.icon
     v-model:open="open"
     title="Chat icon"
     :description="chat?.title"
-    :ui="{ content: 'max-w-sm', wrapper: 'min-w-0', description: 'truncate' }"
+    :ui="{ content: 'max-w-sm', wrapper: 'min-w-0', description: 'truncate pe-9' }"
   >
     <template #body>
       <div v-if="current" class="flex flex-col gap-5">
