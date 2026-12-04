@@ -30,9 +30,22 @@ let lastClose: { code?: number, reason?: string } | null = null
 // only found by the 45 s heartbeat and the ladder may then sleep for the full 15 s backoff.
 const WAKE_COALESCE_MS = 250
 const WAKE_PING_TIMEOUT_MS = 5_000
+// A missed ping while a chat is mid-turn gets this long for the gateway to come up for air.
+const WAKE_REPROBE_MS = 3_000
 let lastWakeAt = 0
 let probing = false
 let offline = false
+// Chats mid-turn ask the wake probe for patience: their probe answers whether dropping the
+// socket would interrupt a live turn.
+const busyProbes = new Set<() => boolean>()
+
+/** Register a probe for "a turn is streaming or submitted on this chat"; returns its release. */
+export function registerGatewayBusy(probe: () => boolean): () => void {
+  busyProbes.add(probe)
+  return () => {
+    busyProbes.delete(probe)
+  }
+}
 
 function fanout(state: 'connected' | 'disconnected') {
   for (const subscriber of subscribers) subscriber.onState?.(state)
@@ -199,11 +212,24 @@ function wake() {
     return
   }
   if (probing) return
+  probeWake(false)
+}
+
+function probeWake(retried: boolean) {
   probing = true
   void gatewayRequest('gateway.ping', {}, WAKE_PING_TIMEOUT_MS)
     .catch((cause) => {
       // Any JSON-RPC answer, even a refusal, proves the peer is there.
       if (cause instanceof JsonRpcGatewayError && cause.code !== undefined) return
+      // A single miss proves nothing while a turn is streaming: a busy gateway can stall on
+      // its own work, and dropping the socket interrupts that turn into a redial. Re-probe
+      // once before tearing down (official defers the same way while sessions are working).
+      if (!retried && [...busyProbes].some(probe => probe())) {
+        setTimeout(() => {
+          if (!suspended && !offline) probeWake(true)
+        }, WAKE_REPROBE_MS)
+        return
+      }
       // The socket looked connected but the peer is gone; the heartbeat would find it up to 45 s
       // from now. Drop it so the ordinary reconnect path redials.
       if (!suspended) invalidateGateway('Gateway did not answer the wake ping')

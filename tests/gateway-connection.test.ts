@@ -151,6 +151,43 @@ test('a wake while connected drops a socket whose ping never answers and redials
   assert.equal(connection.gatewayConnected(), true)
 })
 
+test('a busy chat buys a missed wake ping one re-probe before the socket drops', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  harness.server = (_socket, frame) => (frame.method === 'gateway.ping' ? undefined : {})
+  t.after(() => {
+    harness.server = () => ({})
+  })
+  const connection = await loadConnection()
+  const release = connection.registerGatewayBusy(() => true)
+  t.after(release)
+  const unsubscribe = connection.subscribeGateway({})
+  t.after(() => {
+    unsubscribe()
+    connection.suspendGateway()
+  })
+  await connection.ensureGateway()
+  const before = sockets.length
+  wake('focus')
+  await drain()
+  assert.equal(connection.gatewayConnected(), true)
+  // First miss: a live turn keeps the socket; the probe tries again rather than dropping it.
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(connection.gatewayConnected(), true)
+  t.mock.timers.tick(3_000)
+  await drain()
+  assert.equal(calls('gateway.ping').length, 2)
+  // Second miss: the socket really is gone, busy turn or not.
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(connection.gatewayConnected(), false)
+  assert.equal(sockets.length, before)
+  t.mock.timers.tick(300)
+  await drain()
+  assert.equal(sockets.length, before + 1)
+  assert.equal(connection.gatewayConnected(), true)
+})
+
 test('offline stops the ladder until online dials again', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const connection = await loadConnection()

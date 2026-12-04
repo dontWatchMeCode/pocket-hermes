@@ -201,7 +201,8 @@ for (const terminal of ['message.complete', 'error']) {
     const send = chat.sendMessage({ text: 'one' })
     await drain()
     sockets[0]!.event({ type: terminal, session_id: 'runtime', payload: {} })
-    t.mock.timers.tick(20_000)
+    // The ACK bound matches the backend turn ceiling, so only that long a silence is unconfirmed.
+    t.mock.timers.tick(1_800_001)
     await drain()
     assert.equal(await send, false)
     assert.equal(chat.uncertainPrompt.value, 'one')
@@ -273,6 +274,17 @@ test('approval.cancelled removes only this chat\'s cards', async (t) => {
   sockets[0]!.event({ type: 'approval.cancelled', payload: { session_id: 'elsewhere', stored_session_id: 'other', reason: 'interrupt', cancelled_count: 1, request_ids: ['mine'] } })
   assert.deepEqual(chat.controls.value.map(control => control.id), ['mine'])
   sockets[0]!.event({ type: 'approval.cancelled', payload: { session_id: 'runtime', stored_session_id: 'saved', reason: 'interrupt', cancelled_count: 1, request_ids: ['mine'] } })
+  assert.deepEqual(chat.controls.value, [])
+})
+
+test('approval.cancelled without ids withdraws every prompt card it owns', async (t) => {
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.receive(approval('mine', 'runtime'))
+  await drain()
+  assert.deepEqual(chat.controls.value.map(control => control.id), ['mine'])
+  sockets[0]!.event({ type: 'approval.cancelled', payload: { session_id: 'runtime', stored_session_id: 'saved', reason: 'interrupt', cancelled_count: 1 } })
   assert.deepEqual(chat.controls.value, [])
 })
 
@@ -1416,6 +1428,25 @@ test('an idle heartbeat just before the terminal event keeps the live reply', as
   assert.equal(chat.recovering.value, false)
   assert.equal(calls('session.resume').length, 1)
   assert.equal(chat.messages.value.at(-1)?.parts[0]?.type === 'text' && chat.messages.value.at(-1)!.parts[0].text, 'Done')
+})
+
+test('a running report cancels the settle deadline an idle report armed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  await chat.sendMessage({ text: 'Go' })
+  // The pre-start idle report arms the deadline; admission answers it, so a slow first
+  // token must not settle the turn out from under the stream that follows.
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: false } })
+  sockets[0]!.event({ type: 'session.info', session_id: 'runtime', payload: { running: true } })
+  t.mock.timers.tick(20_000)
+  await drain()
+  assert.equal(chat.status.value, 'submitted')
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Working.' } })
+  await drain()
+  assert.equal(chat.status.value, 'streaming')
 })
 
 test('an idle heartbeat before the turn starts does not settle the submit', async (t) => {

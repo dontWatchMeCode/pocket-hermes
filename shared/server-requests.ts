@@ -35,3 +35,13 @@ export function cancelledRequests(payload: unknown, storedId: string, runtimeId:
   if (!owned || !Array.isArray(value.request_ids)) return new Set()
   return new Set(value.request_ids.filter((id): id is string => typeof id === 'string'))
 }
+
+/**
+ * Whether an `approval.cancelled` broadcast names this chat but lists no ids: every prompt
+ * card held for it was withdrawn with the broadcast, not just ones it named.
+ */
+export function cancelledAllPrompts(payload: unknown, storedId: string, runtimeId: string | undefined): boolean {
+  const value = (payload ?? {}) as { session_id?: unknown, stored_session_id?: unknown, request_ids?: unknown }
+  const owned = value.stored_session_id === storedId || (runtimeId !== undefined && value.session_id === runtimeId)
+  return owned && !Array.isArray(value.request_ids)
+}

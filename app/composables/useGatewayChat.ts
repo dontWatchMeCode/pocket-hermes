@@ -8,8 +8,8 @@ import { isStoredId, mergeNewestPage, prependPage, type ChatMessage, type Histor
 import { randomId } from '~~/shared/ids'
 import { isSessionWorking } from '~~/shared/session-badges'
 import { latestStoredId, messageText, parsePendingPrompt, pendingConfirmed, type PendingPrompt } from '~~/shared/pending-prompt'
-import { cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
-import { ensureGateway, gatewayCloseReason, gatewayConnected, gatewayRequest, invalidateGateway, subscribeGateway } from './useGatewayConnection'
+import { cancelledAllPrompts, cancelledRequests, claimRequests, requestOwner, withRequests } from '~~/shared/server-requests'
+import { ensureGateway, gatewayCloseReason, gatewayConnected, gatewayRequest, invalidateGateway, registerGatewayBusy, subscribeGateway } from './useGatewayConnection'
 import { cachedHistory, fetchHistory, fetchHistoryPage } from './useHistoryCache'
 import { setSessionActivity, trackSessionRuntime } from './useActiveSessions'
 
@@ -24,6 +24,9 @@ class AttachmentRefusedError extends Error {}
 const PRE_START_GRACE_MS = 15_000
 // The idle report often lands a moment before the turn's own terminal event; give that a chance.
 const LOST_TURN_DELAY_MS = 2_000
+/** The submit ack is bounded by the backend's own turn ceiling (official parity): a slow ack
+ * on a busy control lane is a slow turn, not an unconfirmed send. */
+const SUBMIT_ACK_TIMEOUT_MS = 1_800_000
 /** A failed resume retries by itself while the socket stays up; after this ladder the reader decides. */
 const ATTACH_RETRY_DELAYS = [1_000, 2_000, 4_000, 8_000]
 
@@ -37,6 +40,8 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     }
   })
   const status = computed(() => state.value.status)
+  // The wake probe asks this chat whether dropping the socket would interrupt a live turn.
+  const releaseBusyProbe = registerGatewayBusy(() => !disposed && ['submitted', 'streaming'].includes(status.value))
   const error = ref<Error>()
   const historyError = ref<Error>()
   const historyPending = ref(!seed)
@@ -580,9 +585,16 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     if (event.type === 'approval.cancelled') {
       // A broadcast too: an interrupt or teardown dropped these approvals, so their cards go.
       const cancelled = cancelledRequests(event.payload, id, runtimeId)
-      if (!cancelled.size) return
-      controls.value = controls.value.filter(control => !cancelled.has(control.id))
-      held = held.filter(request => !cancelled.has(request.id))
+      // Broadcasts that name no ids withdrew every prompt the interrupt found, and a dead
+      // card would answer a request the backend already deny-resolved.
+      const all = cancelledAllPrompts(event.payload, id, runtimeId)
+      if (!cancelled.size && !all) return
+      controls.value = all
+        ? controls.value.filter(control => control.method !== 'approval' && control.method !== 'clarify')
+        : controls.value.filter(control => !cancelled.has(control.id))
+      held = all
+        ? held.filter(request => request.method !== 'approval' && request.method !== 'clarify')
+        : held.filter(request => !cancelled.has(request.id))
       return
     }
     if (!event.session_id) {
@@ -608,8 +620,13 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       if (event.type === 'session.info') {
         // The agent loop's finally block reports idle even when the terminal event was lost
         // to a gap, so it is the only turn end some turns ever deliver.
-        if (payload?.running === true) turnLive = true
-        else if (payload?.running === false && !hydrating.value) {
+        if (payload?.running === true) {
+          turnLive = true
+          // Admission is proof of life: a settle deadline armed by an idle report that raced
+          // the submit must not fire through it and unlock the composer mid-turn.
+          clearTimeout(lostTurnTimer)
+          lostTurnTimer = undefined
+        } else if (payload?.running === false && !hydrating.value) {
           // A recovering chat keeps its live rows: it needs the full resume path a replayed
           // terminal would take, not a local settle.
           if (recovering.value) void attach()
@@ -635,7 +652,12 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       return
     }
 
-    if (event.type === 'message.start' || event.type === 'message.delta') turnLive = true
+    if (event.type === 'message.start' || event.type === 'message.delta') {
+      turnLive = true
+      // The turn itself is proof the gateway took the prompt: a send whose ACK frame was
+      // lost must not keep the composer locked for the long ACK bound.
+      sending.value = false
+    }
     // Any turn frame after an idle report means the turn is still ending (or running) on its own.
     if (isTurnActivity(event) || event.type === 'error') {
       clearTimeout(lostTurnTimer)
@@ -805,7 +827,6 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     // Nothing has proved this turn live yet; until it does, `running: false` is a pre-start
     // report and may not settle the turn.
     turnLive = false
-    turnArmedAt = Date.now()
     // Pin the send to the runtime it started on: a drop mid-staging must not stage into one
     // session and submit into another.
     const targetSession = runtimeId
@@ -839,6 +860,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       showPending(null)
       error.value = undefined
       recoveryError = undefined
+      // Staging can take minutes on a slow link: the pre-start grace measures the submitted
+      // turn, not the time spent uploading files before it.
+      turnArmedAt = Date.now()
       state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
       messages.value = [...messages.value, {
         id: `local-${localId}`,
@@ -848,7 +872,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       }]
       // A live-but-silent socket must surface as "unconfirmed", not wedge the composer, so
       // this waits for the ACK with a bound. It is never retried automatically.
-      await gatewayRequest('prompt.submit', { session_id: runtimeId, text: prompt }, 20_000)
+      await gatewayRequest('prompt.submit', { session_id: runtimeId, text: prompt }, SUBMIT_ACK_TIMEOUT_MS)
       dismissPending()
       return true
     } catch (cause) {
@@ -1012,6 +1036,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     clearTimeout(lostTurnTimer)
     disposed = true
     clearTimeout(interruptTimer)
+    releaseBusyProbe()
     stop()
     setSessionActivity(id, null)
   })
