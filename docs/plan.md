@@ -138,8 +138,9 @@ newer recovery races are harness-tested only):
   the steer under what has streamed, marked "Steer", and the reply continues in a new bubble
   below it, while a running tool still finishes in the bubble above — unless the runtime or the
   turn changed meanwhile, which reports the acceptance instead. A completion after a steer is
-  the final segment, so only the part the steer split off is written below it: the text above the
-  steer is not repeated, and nothing is written when the bubble below already reads as that part.
+  the final segment: the whole text the reader saw above the steer, tool rows included, is
+  stripped from it, so only the continuation is written below the steer, and nothing is written
+  when the bubble below already reads as that continuation.
  While the answer is pending the
   Send button spins and no other line can be sent (local commands excepted); typing and Stop stay
   available. A refused steer (`rejected`/`voice_stopped`, an
@@ -164,11 +165,13 @@ newer recovery races are harness-tested only):
   prop filter that deletes `as`, `class`/`classname`, `id`, `style`, `tabindex`, `autofocus`,
   `ping`, `srcset`, `poster`, `to`, `url`, `favicon`, `action`, `formaction` and every `on*`
   handler — a reply cannot borrow the app's Tailwind classes to draw its own overlay.
-  Shiki runs after that filter, so fence highlighting and token colours still land. Any
+  Shiki runs after that filter, so fence highlighting and token colours still land. An off-origin
   `http(s)` link resolves against a placeholder origin and opens in a new tab with
   `noopener noreferrer`, which also covers protocol-relative `//host` and `https:\host` forms;
-  `HREF`, `:href` and `v-bind:href` are folded into one plain `href` first, so a bound spelling
-  is judged as the URL it renders.
+  a same-origin link stays clickable only for `/` and `/chat/…` routes, while any other path — a
+  model's `/home/…` or `~/notes.md` — loses its `href` and keeps its label as text, so following
+  it cannot route the conversation view into a 404. `HREF`, `:href` and `v-bind:href` are folded
+  into one plain `href` first, so a bound spelling is judged as the URL it renders.
 - Sidebar search: the button beside "New chat" becomes a focused input; typing filters by title.
   Running delegates appear as a count above the composer and beside the sidebar title, polled
   with `subagent.list` for the open chat and for chats that are not idle, on the runtimes Hermes
@@ -220,9 +223,14 @@ newer recovery races are harness-tested only):
   chat's requests (stored id or runtime id) become cards and foreign ones are declined
   (`shared/server-requests.ts`). Stop, unmount and leaving the chat decline whatever is left.
   A decline is the `4404` no-viewer refusal ("no window here shows this"), not an approval
-  denial. Only a card of the attached runtime can answer.
+  denial. Only a card of the attached runtime can answer. "Always allow" asks inline first —
+  one line plus "Yes, always allow" and Cancel — because that answer writes a permanent rule to
+  the gateway config; the confirmation is per card, and Cancel returns the choices.
   `approval.cancelled` is a broadcast: its `stored_session_id`/`session_id` must name this chat
-  before the listed request ids lose their cards.
+  before the listed request ids lose their cards. A broadcast that names this chat with the
+  `request_ids` field plainly absent withdrew every approval and clarify card it owned, prompts
+  still held before the attach included, so all of those go; a malformed `request_ids` value is
+  ignored.
 - Reconnect uses Desktop's vendored client: heartbeat, `session.events.since` replay and
   server-request replay. A resume that fails while the socket stays up is retried by itself on a
   1/2/4/8 s ladder (four tries, only while connected and never stacked on a queued connect or the
@@ -231,7 +239,8 @@ newer recovery races are harness-tested only):
   an unconfirmed submit is surfaced as uncertain — an attachments-only turn shows the banner
   too, with no draft to copy — and never retried automatically. The `sessionStorage` record
   (`shared/pending-prompt.ts`) holds the shown text, the transport prompt and the newest stored
-  row id at send time; it is dropped on the `prompt.submit` ACK or a definitive refusal, and
+  row id at send time; it is dropped on the `prompt.submit` ACK, the first frame of the turn
+  that was submitted, or a definitive refusal, and
   otherwise kept across reloads until an attach confirms it or the reader uses "Copy to draft" or
   "Dismiss". A turn completing is not a confirmation (it may be another client's turn), and a
   new send is refused while a record is unresolved, so it can never be replaced unseen. After a
@@ -252,7 +261,9 @@ newer recovery races are harness-tested only):
   foreground — visibility, focus or `online` — coalesces for 250 ms, then dials at once if the
   socket is down (restarting the ladder) or probes a live socket with `gateway.ping` (5 s); a
   socket that does not answer is dropped so the ordinary reconnect path redials, while any
-  JSON-RPC answer, even a refusal, proves the peer is there. An `offline` event pauses the
+  JSON-RPC answer, even a refusal, proves the peer is there. While any chat is submitted or
+  streaming, one missed ping buys a single re-probe 3 s later before the socket drops, because a
+  busy gateway can stall on its own turn. An `offline` event pauses the
   ladder until `online`.
 - `attached` (this session resumed) gates sending, the composer and the pending-prompt handoff.
   A generation bump releases the attach latch and a connect that lands mid-attach is queued for
@@ -285,7 +296,7 @@ newer recovery races are harness-tested only):
   2 s later unless a turn frame arrives first (the report often precedes the terminal event), and saved history is repaired in place, without a resume; a submit whose first event has not
   arrived waits out a 15 s pre-start grace: that idle report re-arms the deadline to the grace's
   end instead of settling early or being dropped (an armed turn that never goes live still settles
-  past it), and a heartbeat for a session that was never busy changes nothing. While recovering, the
+  past it, but a later `running: true` cancels that deadline), and a heartbeat for a session that was never busy changes nothing. While recovering, the
   same idle heartbeat takes the full attach path. That settle drops the approval and clarify cards
   the turn parked, and so does an `error` for this session; approvals whose kind is `access` or
   `network` stay, because the sandbox, not the turn, waits on them.
@@ -330,11 +341,20 @@ newer recovery races are harness-tested only):
 - The reducer still tracks `segment`/`segmentStart`/`segmentBase`, so replay cannot slice a
   part's head and a real gap is surfaced and kept when the turn ends. A healthy final settles
   text the reader already has — an interim that sealed it, or a replay — instead of painting it
-  twice; `interrupted` and `partial` finals only extend what was shown, never shorten or replace
-  it. A failed turn's `text` becomes the error, not a bubble, and `thinking.delta` moves status
+  twice, and a cumulative final strips an exact raw prefix through the bubble's last tool call
+  before settling the rest; a final that stops exactly at that prefix drops the streamed
+  post-call draft, since it was never part of the reply. `interrupted` and `partial` finals only
+  extend what was shown, never shorten or replace it, and a buffer whose missing tail follows a
+  trailing tool row lands below that row instead of growing the commentary above it. A failed
+  turn's `text` becomes the error, not a bubble, and `thinking.delta` moves status
   only — it never writes reasoning. An `error` ends the live bubble, so the next turn opens its
   own.
-- `prompt.submit` waits at most 20 s for its ACK. Approval/clarify requests for another session
+- `prompt.submit` waits up to 1,800,000 ms for its ACK, the backend's own turn ceiling: a slow
+  ACK on a busy control lane is a slow turn, not an unconfirmed send. A `message.start` or
+  `message.delta` of this chat's submitted turn frees the composer, dismisses the pending record
+  and leaves the ACK vestigial, so a lost ACK cannot wedge the chat. Attempts are guarded: a
+  stale ACK that times out after a later send has begun is ignored instead of settling that
+  send's composer or raising its own unconfirmed banner. Approval/clarify requests for another session
   are declined rather than answered. Activity overrides are dropped on unmount and the
   `session.active_list` poll is skipped in mock mode and while a reconnect is already scheduled.
 - `shared/ids.ts` always returns a v4 UUID: `crypto.randomUUID` is SecureContext-only and the
@@ -420,7 +440,10 @@ scope 3 (UI) are not started and not certified.
   pages both sources; `hasMore` comes from the upstream `total` (a full page when it is
   absent), and a page that returns no rows stops paging. The sidebar's "Load more" appends
   one page per source by id, never twice. The list refetches every loaded page when the window
-  regains focus or visibility, at most once per 5 s; the session `key` keeps that state shared
+  regains focus or visibility, at most once per 5 s; a refresh keeps rows that newer activity
+  pushed below the refetched window, after it, so a deep list does not shrink, while a final
+  page that reports no more makes the window the whole list and drops rows missing from it.
+  The session `key` keeps that state shared
   between the sidebar and the chat page. An exact-zero postfilter still drops
   `source === 'cron' && message_count === 0` rows if a payload ignores the filter; an unknown
   count is not coerced to zero. The database `min_messages=1` excludes a literal `NULL` count
@@ -489,14 +512,18 @@ scope 3 (UI) are not started and not certified.
   flight at a time, and every route that parses JSON reads a capped stream (`readJsonLimited`),
   so a chunked body cannot grow memory past its own limit.
 - `/api/gateway` answers an invalid or rate-limited client frame with a JSON-RPC `-32001`
-  instead of closing the socket, so one bad request does not cost the event stream.
+  instead of closing the socket, so one bad request does not cost the event stream. One IP may
+  open 120 gateway sockets a minute; several devices behind one NAT and every foregrounding
+  phone dialing once fit, a redial storm does not.
   `file.attach` / `image.attach` have their own 60/min per-IP bucket and must name a path under
   this box's staging root — the four-file limit is the composer's, not a per-session server
   counter. `command.dispatch` / `slash.exec` are capped at 30/min and `complete.slash` /
   `complete.path` at 600/min (reads, so refetching a palette is cheap); the completion schemas
-  take `text`/`word` plus an optional `session_id` and no `cwd`. Upstream frames over 2 MB (by
-  bytes) are dropped, but a dropped response still sends
-  an error that settles the call waiting for it. `queued` bookkeeping runs in one `finally`, and the
+  take `text`/`word` plus an optional `session_id` and no `cwd`. Frame caps split by direction: a
+  gateway→client frame over 16 MB (by bytes) is dropped, but a dropped response still sends an
+  error that settles the call waiting for it, while client→gateway frames keep the 2 MB cap
+  because the browser only sends prompts there (attachment bytes go through the upload route).
+  `queued` bookkeeping runs in one `finally`, and the
   server-request ownership set is capped at 512 entries.
 
 ### History pagination
@@ -589,7 +616,8 @@ scope 3 (UI) are not started and not certified.
   stretching the lane.
   The composer shares the lane
   with a rounded field, and the new-chat page centres its composer under the prompt. Typing is
-  saved per chat in `localStorage` under `{ text, at }` (the start page under the key `new`) a
+  saved per chat in `localStorage` under `{ text, at }` (the start page under the key `new`, kept
+  through the navigation into the new chat and cleared when that chat consumes the handoff) a
   pause after it stops, restored on return, and removed once the text is sent; a prompt over
   100k characters keeps the last saved draft instead of replacing or truncating it, and a draft
   untouched for a week is discarded on the next read (a mount prunes the other stale keys in
@@ -600,21 +628,25 @@ scope 3 (UI) are not started and not certified.
   pagination, newest-page merge/retention/rewind, the top-of-history edge and the ambiguous
   queued/orphan tool result (`tests/history.test.ts`, 16 tests; `tests/history-edge.test.ts`,
   2), the gateway transport, reducer, auth and proxy/host policy (`tests/gateway.test.ts`, 20),
-  the reducer's settlement rules — an already-shown final, extend-only interrupted/partial
-  buffers, a failed turn's text as the error, `thinking.delta` kept out of reasoning
-  (`tests/gateway-transcript.test.ts`, 16) — steer splitting (`tests/steer.test.ts`, 3), ANSI
+  the reducer's settlement rules — an already-shown final, cumulative finals that restate
+  pre-tool text, extend-only interrupted/partial buffers, a tail landing below a trailing tool
+  row, a failed turn's text as the error, `thinking.delta` kept out of reasoning
+  (`tests/gateway-transcript.test.ts`, 21) — steer splitting (`tests/steer.test.ts`, 3), ANSI
   stripping (`tests/ansi.test.ts`, 5), the regression set — UUID fallback without `randomUUID`,
   segment offsets and gap errors, resume segment sealing, activity overrides, empty deltas
   (`tests/regressions.test.ts`, 11),
   clarify progress plus the shared session-id/pin grammar (`tests/clarify.test.ts`), the markdown
-  sanitizer run against the real parser (overlay classes, ids, off-origin link forms and a
+  sanitizer run against the real parser (overlay classes, ids, off-origin link forms, same-origin
+  routes versus model file paths and a
   Shiki-highlighted fence) plus a MEDIA preview through that same security pipeline
   (`tests/markdown.test.ts`), attachment limits (decoded bytes, names, prompt refs and the proxy
   schema; `tests/attachments.test.ts`), the draft store — timestamps, expiry, over-cap keeps the
-  last copy, stale-key pruning (`tests/draft.test.ts`) — and the large-paste threshold including
+  last copy, stale-key pruning and forgetting another page's key (`tests/draft.test.ts`) — and
+  the large-paste threshold including
   the attachment byte limit (`tests/large-paste.test.ts`), composer `/`/`@` trigger parsing plus the command RPC
   schemas/read-only list (`tests/composer-triggers.test.ts`, `tests/commands.test.ts`), the
-  sidebar contract — filters, dedupe, compression lineage, pin backfill and paging (16,
+  sidebar contract — filters, dedupe, compression lineage, pin backfill and paging plus the
+  refresh merge that keeps rows below its window (17,
   `tests/session-list.test.ts`) plus pin keying, migration and reorder (14,
   `tests/pins.test.ts`) — the image preview parser
   and proxy — marker conversion, code/non-image refusal, data-URL validation,
@@ -624,7 +656,7 @@ scope 3 (UI) are not started and not certified.
   chat presentation layer (`tests/chat-presentation.test.ts`), including a group that keeps its
   id while an older page joins its front and distinct ids for several kept groups in one turn.
   `tests/gateway-harness.ts` runs the real chat and connection composables over a scripted
-  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (85) covers cold
+  socket, history stub and storage without Nuxt. `tests/gateway-chat.test.ts` (90) covers cold
   attach, reconnect and reattach, held/shown request ownership, pending-prompt recovery, Stop
   generations, the history timeout, unique live ids, an idle history outage that stays
   sendable/retryable, received-reply proof priority/one-to-one/replay identity, proof after an
@@ -632,9 +664,12 @@ scope 3 (UI) are not started and not certified.
   stale success/failure rejection, runtime replacement, ACK protection and the no-false-banner
   REST-failure path — plus a lost terminal settled by the idle heartbeat (and its pre-start
   grace), the bounded attach-retry ladder, a per-chat replay gap, the replay-id acceptance during
-  hydration, and turn-end card clearing that keeps `access`/`network` approvals;
-  `tests/gateway-connection.test.ts` (7) covers a socket closing before or
-  after open but before the greeting, ladder reset and close-reason isolation;
+  hydration, turn-end card clearing that keeps `access`/`network` approvals, a broadcast
+  `approval.cancelled` with no ids, and turn frames that settle a lost submit ACK before a
+  stale bound lands;
+  `tests/gateway-connection.test.ts` (8) covers a socket closing before or
+  after open but before the greeting, ladder reset and close-reason isolation, and the busy
+  re-probe;
   `tests/server-requests.test.ts` (3) covers ownership classes, claiming/deduping held requests
   and `approval.cancelled` identity.
 
