@@ -7,6 +7,7 @@ import {
   draftFromStore,
   draftKey,
   draftWrite,
+  forgetDraftOf,
   NEW_DRAFT_ID,
   staleDraftKeys
 } from '../shared/draft.ts'
@@ -62,4 +63,22 @@ test('only stale or unreadable draft entries are pruned', () => {
     { key: 'another-app:setting', value: 'keep me' }
   ]
   assert.deepEqual(staleDraftKeys(entries, now), [draftKey('old'), draftKey('junk')])
+})
+
+test('forgetDraftOf drops another page\'s stored draft and tolerates unavailable storage', () => {
+  const store = new Map<string, string>()
+  const restore = (globalThis as { window?: unknown }).window
+  ;(globalThis as { window?: unknown }).window = { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value), removeItem: (key: string) => store.delete(key) } }
+  try {
+    store.set(draftKey(NEW_DRAFT_ID), JSON.stringify(draftWrite('typed on the start page') as { value: string }))
+    forgetDraftOf(NEW_DRAFT_ID)
+    assert.equal(store.has(draftKey(NEW_DRAFT_ID)), false)
+    // Absent key, absent window: nothing to clean, nothing to throw.
+    forgetDraftOf(NEW_DRAFT_ID)
+  } finally {
+    ;(globalThis as { window?: unknown }).window = restore
+  }
+  ;(globalThis as { window?: unknown }).window = undefined
+  forgetDraftOf(NEW_DRAFT_ID)
+  ;(globalThis as { window?: unknown }).window = restore
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { calls, drain, FakeSocket, greetingSocket, harness, install, loadConnection, sockets } from './gateway-harness.ts'
+import { calls, drain, FakeSocket, greetingSocket, harness, install, loadConnection, mountChat, sockets } from './gateway-harness.ts'
 
 /** Each dial takes the next scripted socket; once they run out, every dial greets. */
 let script: Array<() => FakeSocket> = []
@@ -209,4 +209,34 @@ test('offline stops the ladder until online dials again', async (t) => {
   await drain()
   assert.equal(sockets.length, before + 1)
   assert.equal(connection.gatewayConnected(), true)
+})
+
+test('a chat mid-turn defers the wake probe through its registered busy state', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  harness.server = (_socket, frame) => {
+    if (frame.method === 'session.resume') return { session_id: 'runtime', info: {} }
+    return frame.method === 'gateway.ping' ? undefined : {}
+  }
+  t.after(() => {
+    harness.server = () => ({})
+  })
+  harness.history = async () => ({ id: 'saved', messages: [], nextOffset: null, latestId: null, oldestId: null })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  assert.equal(await chat.sendMessage({ text: 'one' }), true)
+  wake('focus')
+  await drain()
+  // First miss while the chat is submitted: the socket survives for one re-probe.
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(calls('gateway.ping').length, 1)
+  assert.equal(chat.status.value, 'submitted')
+  t.mock.timers.tick(3_000)
+  await drain()
+  assert.equal(calls('gateway.ping').length, 2)
+  // The second miss drops the socket even while the chat is mid-turn.
+  t.mock.timers.tick(5_000)
+  await drain()
+  assert.equal(chat.reconnecting.value, true)
 })

@@ -29,19 +29,26 @@ export function withRequests<T extends Request>(current: T[], added: T[]): T[] {
  * Request ids an `approval.cancelled` broadcast withdraws from this chat: none unless its
  * payload names this chat's stored session or attached runtime.
  */
+/**
+ * Request ids an `approval.cancelled` broadcast withdraws from this chat: none unless its
+ * payload names this chat's stored session or attached runtime.
+ */
+function ownedBroadcast(value: { session_id?: unknown, stored_session_id?: unknown }, storedId: string, runtimeId: string | undefined): boolean {
+  return value.stored_session_id === storedId || (runtimeId !== undefined && value.session_id === runtimeId)
+}
+
 export function cancelledRequests(payload: unknown, storedId: string, runtimeId: string | undefined): Set<string> {
   const value = (payload ?? {}) as { session_id?: unknown, stored_session_id?: unknown, request_ids?: unknown }
-  const owned = value.stored_session_id === storedId || (runtimeId !== undefined && value.session_id === runtimeId)
-  if (!owned || !Array.isArray(value.request_ids)) return new Set()
+  if (!ownedBroadcast(value, storedId, runtimeId) || !Array.isArray(value.request_ids)) return new Set()
   return new Set(value.request_ids.filter((id): id is string => typeof id === 'string'))
 }
 
 /**
- * Whether an `approval.cancelled` broadcast names this chat but lists no ids: every prompt
- * card held for it was withdrawn with the broadcast, not just ones it named.
+ * Whether an `approval.cancelled` broadcast names this chat but plainly lists no ids (an
+ * older emitter's shape): every prompt card held for it was withdrawn with the broadcast, not
+ * just ones it named. A malformed value is not that signal, so it is ignored.
  */
 export function cancelledAllPrompts(payload: unknown, storedId: string, runtimeId: string | undefined): boolean {
   const value = (payload ?? {}) as { session_id?: unknown, stored_session_id?: unknown, request_ids?: unknown }
-  const owned = value.stored_session_id === storedId || (runtimeId !== undefined && value.session_id === runtimeId)
-  return owned && !Array.isArray(value.request_ids)
+  return ownedBroadcast(value, storedId, runtimeId) && !('request_ids' in value)
 }

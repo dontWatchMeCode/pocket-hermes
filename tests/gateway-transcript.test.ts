@@ -194,3 +194,28 @@ test('a cumulative final after a steer keeps the continuation below the steer', 
   state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Part one. Part two.', status: 'complete' } })
   assert.deepEqual(texts(state).map(text => text.trim()), ['Go', 'Part one.', 'also docs', 'Part two.'])
 })
+
+test('a cumulative final after a steer with a tool above it keeps the continuation below', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Checking. ' } })
+  state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Part one.' } })
+  state = steerTurn(state, 'k', 'also docs')
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Part two' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Checking. Part one. Part two.', status: 'complete' } })
+  assert.deepEqual(texts(state).map(text => text.trim()), ['Go', 'Checking.', 'Part one.', 'also docs', 'Part two.'])
+})
+
+test('an interrupted buffer after a dropped draft extends below the tool row, not above it', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Checking.' } })
+  state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Draft.' } })
+  // A cumulative final that stops at the pre-tool text drops the streamed post-call draft…
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Checking.', status: 'complete' } })
+  // …and a later interrupted buffer for the same turn must not grow the text above the card.
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Checking. Draft.', status: 'interrupted' } })
+  const bubble = state.messages.at(-1)!
+  const order = bubble.parts.map(part => part.type === 'text' ? `text:${part.text.trim()}` : part.type)
+  assert.deepEqual(order, ['text:Checking.', 'data-tool', 'text:Draft.'])
+})

@@ -17,7 +17,12 @@ const connections = new Map<string, {
   queued: number
   requests: Set<string>
 }>()
-const MAX_BYTES = 16_000_000
+// Official relays frames unbounded; keep a ceiling high enough that no real tool result is
+// lost — a dropped frame is gone for good, because the replay cursor moves past its seq.
+const MAX_RELAY_BYTES = 16_000_000
+// The browser only ever sends prompts over this socket (attachment bytes go through
+// /api/upload), so the client direction keeps the tight bound.
+const MAX_CLIENT_BYTES = 2_000_000
 // Staging gets its own rate bucket; the four-file rule is the composer's, and the proxy
 // bounds abuse with the bucket instead of tracking per-session counts.
 const ATTACH_METHODS = new Set(['file.attach', 'image.attach'])
@@ -59,7 +64,7 @@ export default defineWebSocketHandler({
         if (connection.closed || typeof event.data !== 'string') return
         // A tool result can legitimately be large, and a dropped frame is lost for good (the
         // replay cursor moves past its seq), so the ceiling sits far above any real result.
-        if (Buffer.byteLength(event.data) > MAX_BYTES) {
+        if (Buffer.byteLength(event.data) > MAX_RELAY_BYTES) {
           // A dropped *response* must still settle the client call that waits for it,
           // otherwise the UI silently times out.
           let id: unknown
@@ -115,7 +120,7 @@ export default defineWebSocketHandler({
     if (!connection || connection.closed) return
     connection.queued++
     try {
-      if (message.uint8Array().byteLength > MAX_BYTES || connection.queued > 32) {
+      if (message.uint8Array().byteLength > MAX_CLIENT_BYTES || connection.queued > 32) {
         peer.close(1009, 'Too much gateway data')
         return
       }
@@ -176,7 +181,7 @@ export default defineWebSocketHandler({
       }
       await connection.ready
       if (!connection.closed && connection.upstream?.readyState === WebSocket.OPEN) {
-        if (connection.upstream.bufferedAmount > MAX_BYTES) peer.close(1009, 'Gateway is too slow')
+        if (connection.upstream.bufferedAmount > MAX_CLIENT_BYTES) peer.close(1009, 'Gateway is too slow')
         else connection.upstream.send(JSON.stringify(value))
       } else if (value.method && (typeof value.id === 'string' || typeof value.id === 'number')) {
         // Fail the call now instead of letting the client wait out its own timeout.

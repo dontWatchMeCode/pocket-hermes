@@ -93,6 +93,9 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
   let runtimeGeneration = 0
   let recoveryError: Error | undefined
   let turnGeneration = 0
+  // Sends serialize through `sending`, but one whose ACK frame was lost outlives its turn:
+  // only the newest attempt may touch composer state when its long bound finally rejects.
+  let submitAttempt = 0
   let disposed = false
   let attaching = false
   let repairingHistory = false
@@ -654,9 +657,15 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
 
     if (event.type === 'message.start' || event.type === 'message.delta') {
       turnLive = true
-      // The turn itself is proof the gateway took the prompt: a send whose ACK frame was
-      // lost must not keep the composer locked for the long ACK bound.
-      sending.value = false
+      // Frames of this chat's submitted turn prove the gateway took the prompt: the ACK
+      // frame may be the one that was lost, and its long bound must not keep the composer
+      // locked or leave a record that refuses the next send. Vestigial from here on, the
+      // ACK can no longer settle anything.
+      if (sending.value && status.value === 'submitted') {
+        submitAttempt++
+        sending.value = false
+        dismissPending()
+      }
     }
     // Any turn frame after an idle report means the turn is still ending (or running) on its own.
     if (isTurnActivity(event) || event.type === 'error') {
@@ -839,6 +848,10 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
     }
     sending.value = true
     let localId = ''
+    // Replaced when this attempt flips the chat to submitted: from there only that attempt
+    // may touch the composer state, so an ACK that outlives its turn cannot land on a later
+    // send. A failure before the flip still owns everything it staged.
+    let attempt = submitAttempt
     try {
       const refs: string[] = []
       for (const item of attachments) {
@@ -863,6 +876,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // Staging can take minutes on a slow link: the pre-start grace measures the submitted
       // turn, not the time spent uploading files before it.
       turnArmedAt = Date.now()
+      attempt = ++submitAttempt
       state.value = { ...state.value, status: 'submitted', error: '', activeId: null }
       messages.value = [...messages.value, {
         id: `local-${localId}`,
@@ -873,9 +887,14 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       // A live-but-silent socket must surface as "unconfirmed", not wedge the composer, so
       // this waits for the ACK with a bound. It is never retried automatically.
       await gatewayRequest('prompt.submit', { session_id: runtimeId, text: prompt }, SUBMIT_ACK_TIMEOUT_MS)
+      // A later send owns the record and the composer now: its ACK must not settle this one.
+      if (attempt !== submitAttempt) return true
       dismissPending()
       return true
     } catch (cause) {
+      // A stale rejection is this attempt's own ACK arriving late — the turn it belonged to
+      // has ended, and a newer send may be mid-flight.
+      if (attempt !== submitAttempt) return false
       error.value = new Error(cause instanceof Error ? cause.message : 'The message could not be sent')
       // A JSON-RPC error answer is definitive: the gateway rejected the turn, so there is no
       // "unconfirmed" outcome to warn about.
@@ -891,7 +910,7 @@ export function useGatewayChat(id: string, enabled: MaybeRefOrGetter<boolean> = 
       }
       return false
     } finally {
-      sending.value = false
+      if (attempt === submitAttempt) sending.value = false
     }
   }
 

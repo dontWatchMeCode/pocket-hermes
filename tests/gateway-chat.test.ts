@@ -288,6 +288,70 @@ test('approval.cancelled without ids withdraws every prompt card it owns', async
   assert.deepEqual(chat.controls.value, [])
 })
 
+test('approval.cancelled without ids withdraws prompts still held before the attach', async (t) => {
+  let answer = () => {}
+  gateway((socket, id) => {
+    answer = () => socket.receive({ id, result: runtime })
+    return undefined
+  })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  sockets[0]!.receive(approval('mine', 'runtime'))
+  await drain()
+  sockets[0]!.event({ type: 'approval.cancelled', payload: { stored_session_id: 'saved', reason: 'interrupt', cancelled_count: 1 } })
+  answer()
+  await drain()
+  assert.deepEqual(chat.controls.value, [])
+})
+
+test('turn frames free the composer and settle the record when the ACK frame is lost', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  const original = harness.server
+  harness.server = (socket, frame) => frame.method === 'prompt.submit' ? undefined : original(socket, frame)
+  void chat.sendMessage({ text: 'one' })
+  await drain()
+  assert.equal(chat.sending.value, true)
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.delta', session_id: 'runtime', payload: { text: 'Working.' } })
+  await drain()
+  assert.equal(chat.sending.value, false)
+  assert.equal(chat.uncertainPrompt.value, '')
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'Working.', status: 'complete' } })
+  await drain()
+  harness.server = original
+  assert.equal(await chat.sendMessage({ text: 'two' }), true)
+  assert.equal(calls('prompt.submit').length, 2)
+})
+
+test('a stale ACK timeout cannot land on a later send', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { chat, dispose } = await mountChat()
+  t.after(dispose)
+  await drain()
+  const original = harness.server
+  harness.server = (socket, frame) => frame.method === 'prompt.submit' ? undefined : original(socket, frame)
+  const first = chat.sendMessage({ text: 'one' })
+  await drain()
+  sockets[0]!.event({ type: 'message.start', session_id: 'runtime', payload: {} })
+  sockets[0]!.event({ type: 'message.complete', session_id: 'runtime', payload: { text: 'One.', status: 'complete' } })
+  await drain()
+  harness.server = original
+  assert.equal(await chat.sendMessage({ text: 'two' }), true)
+  assert.equal(chat.status.value, 'submitted')
+  // Turn one's ACK bound finally rejects: it must not touch turn two's state, and turn two's
+  // own ACK has already settled its record.
+  t.mock.timers.tick(1_800_001)
+  await drain()
+  assert.equal(chat.status.value, 'submitted')
+  assert.equal(chat.uncertainPrompt.value, '')
+  assert.equal(storage.has('hermes-pending-saved'), false)
+  assert.equal(await first, false)
+})
+
 test('a replay gap re-attaches only the chat it names', async (t) => {
   const { chat, dispose } = await mountChat()
   t.after(dispose)

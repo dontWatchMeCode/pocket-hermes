@@ -134,10 +134,14 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
    */
   function settleFinal(value: string) {
     const message = reply()
+    const after = message && next.messages[next.messages.indexOf(message) + 1]
+    // A steer row right below closed this bubble: its continuation belongs under the steer,
+    // and the steer split below already accounts for everything the reader saw above it.
+    const steered = Boolean(message && after && isSteerRow(after))
     // Some terminal frames carry the whole turn's text. Everything through the bubble's last
     // tool call is already on screen, so only what follows that call is new — and a final that
     // stops exactly there leaves the streamed post-call text provisional, never a reply.
-    const head = message && textThroughLastTool(message)
+    const head = !steered && message ? textThroughLastTool(message) : ''
     if (message && head && value.startsWith(head)) {
       const rest = value.slice(head.length)
       if (!rest.trim()) {
@@ -154,19 +158,16 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       // A cumulative final for the whole bubble is already on screen.
       if (textOf(message) === final) return
       if (shown && shown === final) return
-      // A steer row right below closed this bubble: the continuation belongs under the
-      // steer, not painted into the text the reader already saw above it.
-      const after = next.messages[next.messages.indexOf(message) + 1]
-      if (shown && final.startsWith(shown) && (!after || !isSteerRow(after))) {
+      if (shown && final.startsWith(shown) && !steered) {
         withText(message, last, value)
         return
       }
     }
     const target = next.messages.find(item => item.id === next.activeId) ?? assistant()
     // A steer closed the bubble mid-segment, so the final restates what is now above the
-    // steer: only the part the steer split off is new below it.
-    const split = steeredPart(next, target)
-    const rest = split && segmentRest(split.text, value)
+    // steer — all of it, tool rows included: only what follows that text is new below it.
+    const above = steeredBubble(next, target)
+    const rest = above && segmentRest(textOf(above), value)
     const extra = rest === undefined ? undefined : oneLine(rest)
     const below = textOf(target)
     // Nothing remains, or the split segment already reads as its final below the steer.
@@ -209,13 +210,17 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
     if (!final || textOf(message).includes(final)) return
     const tail = parts.at(-1)!
     const raw = parts.map(part => part.text).join('')
+    // A tool row can trail the text: the buffer's missing tail belongs below it, not grown
+    // into the commentary above the card.
+    const trailingText = message.parts.at(-1) === tail
     if (value.startsWith(raw) && value.length > raw.length) {
       // Only the missing tail lands in the last part; the rest is already on screen.
-      withText(message, tail, tail.text + value.slice(raw.length))
+      if (trailingText) withText(message, tail, tail.text + value.slice(raw.length))
+      else write(message, [...message.parts, { type: 'text', text: value.slice(raw.length), state: 'done' }])
       return
     }
     // A single part can still be replaced wholesale when the buffer extends it verbatim.
-    if (parts.length === 1 && value.startsWith(tail.text) && value.length > tail.text.length) withText(message, tail, value)
+    if (trailingText && parts.length === 1 && value.startsWith(tail.text) && value.length > tail.text.length) withText(message, tail, value)
   }
   switch (event.type) {
     case 'message.start':
@@ -375,8 +380,8 @@ function streamedBeforeSteer(state: TranscriptState, text: string) {
   return part?.type === 'text' && part.text === text
 }
 
-/** The text part the steer rows now separate from `target`: the first half of the split segment. */
-function steeredPart(state: TranscriptState, target: ChatMessage) {
+/** The bubble a steer split off from `target`: everything it already showed stays above. */
+function steeredBubble(state: TranscriptState, target: ChatMessage) {
   let at = state.messages.indexOf(target) - 1
   if (at < 0) return
   let steered = false
@@ -385,8 +390,7 @@ function steeredPart(state: TranscriptState, target: ChatMessage) {
     at--
   }
   const above = steered ? state.messages[at] : undefined
-  if (!above || above.role !== 'assistant') return
-  return textParts(above).at(-1)
+  return above?.role === 'assistant' ? above : undefined
 }
 
 /** What a final leaves of a segment the reader already sees above a steer. */
