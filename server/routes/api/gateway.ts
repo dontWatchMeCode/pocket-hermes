@@ -17,7 +17,7 @@ const connections = new Map<string, {
   queued: number
   requests: Set<string>
 }>()
-const MAX_BYTES = 2_000_000
+const MAX_BYTES = 16_000_000
 // Staging gets its own rate bucket; the four-file rule is the composer's, and the proxy
 // bounds abuse with the bucket instead of tracking per-session counts.
 const ATTACH_METHODS = new Set(['file.attach', 'image.attach'])
@@ -35,7 +35,9 @@ export default defineWebSocketHandler({
     }
   },
   open(peer) {
-    if (!requestAllowed(`gateway-connect:${peer.remoteAddress ?? 'local'}`, 30)) {
+    // Several devices share one NAT and every foregrounding phone dials once; 30/min locked
+    // them out during an outage. The budget still stops a true redial storm.
+    if (!requestAllowed(`gateway-connect:${peer.remoteAddress ?? 'local'}`, 120)) {
       peer.close(1008, 'Too many gateway connections')
       return
     }
@@ -55,8 +57,8 @@ export default defineWebSocketHandler({
       connection.upstream = upstream
       upstream.addEventListener('message', (event) => {
         if (connection.closed || typeof event.data !== 'string') return
-        // A tool result can legitimately be large; the phone does not need more than this
-        // in one frame, and buffering unbounded frames in Nitro is worse than dropping one.
+        // A tool result can legitimately be large, and a dropped frame is lost for good (the
+        // replay cursor moves past its seq), so the ceiling sits far above any real result.
         if (Buffer.byteLength(event.data) > MAX_BYTES) {
           // A dropped *response* must still settle the client call that waits for it,
           // otherwise the UI silently times out.
