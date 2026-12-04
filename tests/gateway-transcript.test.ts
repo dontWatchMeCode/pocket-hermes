@@ -167,3 +167,30 @@ test('a remainder that does not continue the text below a steer is still written
   assert.match(shown, /And filed\./)
   assert.equal(shown.match(/Part one\./g)?.length, 1, shown)
 })
+
+test('a cumulative final with separators does not repaint the pre-tool commentary', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Let me check.' } })
+  state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Done.' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Let me check. Done.', status: 'complete' } })
+  assert.deepEqual(texts(state), ['Go', 'Let me check.', 'Done.'])
+})
+
+test('a final that stops at the pre-tool text drops the streamed post-call draft', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Let me check.' } })
+  state = applyGatewayEvent(state, { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Draft.' } })
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Let me check.', status: 'complete' } })
+  assert.deepEqual(texts(state), ['Go', 'Let me check.'])
+  assert.equal(state.messages.at(-1)?.parts.some(part => part.type === 'data-tool'), true)
+})
+
+test('a cumulative final after a steer keeps the continuation below the steer', () => {
+  let state = transcriptState([prompt])
+  state = applyGatewayEvent(state, { type: 'message.delta', payload: { text: 'Part one.' } })
+  state = steerTurn(state, 'k', 'also docs')
+  state = applyGatewayEvent(state, { type: 'message.complete', payload: { text: 'Part one. Part two.', status: 'complete' } })
+  assert.deepEqual(texts(state).map(text => text.trim()), ['Go', 'Part one.', 'also docs', 'Part two.'])
+})

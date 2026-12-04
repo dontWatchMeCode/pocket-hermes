@@ -119,12 +119,34 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
   function withText(message: ChatMessage, part: TextPart, text: string) {
     write(message, message.parts.map(item => (item === part ? { ...part, text, state: 'done' as const } : item)))
   }
+  /** Raw text of a bubble's parts through its last tool call; '' when it has none. */
+  function textThroughLastTool(message: ChatMessage): string {
+    const at = message.parts.findLastIndex(part => part.type === 'data-tool')
+    if (at < 0) return ''
+    let text = ''
+    for (const part of message.parts.slice(0, at + 1)) if (part.type === 'text') text += part.text
+    return text
+  }
+
   /**
    * A healthy final states the final segment. When that segment is already on screen — an
    * interim sealed it, or a replay re-sent it — settle it instead of painting it twice.
    */
   function settleFinal(value: string) {
     const message = reply()
+    // Some terminal frames carry the whole turn's text. Everything through the bubble's last
+    // tool call is already on screen, so only what follows that call is new — and a final that
+    // stops exactly there leaves the streamed post-call text provisional, never a reply.
+    const head = message && textThroughLastTool(message)
+    if (message && head && value.startsWith(head)) {
+      const rest = value.slice(head.length)
+      if (!rest.trim()) {
+        const at = message.parts.findLastIndex(part => part.type === 'data-tool')
+        write(message, [...message.parts.slice(0, at + 1), ...message.parts.slice(at + 1).filter(part => part.type !== 'text')])
+        return
+      }
+      return settleFinal(rest)
+    }
     const last = message && textParts(message).at(-1)
     if (message && last) {
       const final = oneLine(value)
@@ -132,7 +154,10 @@ export function applyGatewayEvent(state: TranscriptState, event: GatewayEvent): 
       // A cumulative final for the whole bubble is already on screen.
       if (textOf(message) === final) return
       if (shown && shown === final) return
-      if (shown && final.startsWith(shown)) {
+      // A steer row right below closed this bubble: the continuation belongs under the
+      // steer, not painted into the text the reader already saw above it.
+      const after = next.messages[next.messages.indexOf(message) + 1]
+      if (shown && final.startsWith(shown) && (!after || !isSteerRow(after))) {
         withText(message, last, value)
         return
       }
