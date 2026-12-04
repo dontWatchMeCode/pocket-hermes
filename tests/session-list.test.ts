@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { HermesListRow, SessionListPage, SidebarReader } from '../server/utils/session-list.ts'
 import { sidebarSessions, toSidebarSession } from '../server/utils/session-list.ts'
 import { pinTarget } from '../shared/pins.ts'
-import { SESSION_PAGE_SIZE } from '../shared/session-page.ts'
+import { mergedRefresh, SESSION_PAGE_SIZE } from '../shared/session-page.ts'
 
 function row(id: string, overrides: Partial<HermesListRow> = {}): HermesListRow {
   return { id, title: null, source: 'gui', message_count: 0, last_active: null, started_at: 1, ...overrides }
@@ -248,4 +248,18 @@ test('one page size bounds every list read, however the caller asks', async () =
   assert.match(calls.list[2]!, /limit=1&/)
   await sidebarSessions({ reader: read, limit: Number.NaN, offset: -5 })
   assert.match(calls.list[4]!, /limit=100&offset=0&/)
+})
+
+test('a refresh keeps rows that activity pushed below its window, and drops them when the list is whole', () => {
+  const row = (id: string) => ({ id, title: id })
+  // Two pages loaded; a newer chat reorders the list, pushing a previously loaded row below the window.
+  const before = [row('a'), row('b'), row('c'), row('d')]
+  const pages = [
+    { sessions: [row('fresh'), row('a'), row('b')], hasMore: true },
+    { sessions: [row('c')], hasMore: true }
+  ]
+  assert.deepEqual(mergedRefresh(pages, before), { sessions: [row('fresh'), row('a'), row('b'), row('c'), row('d')], hasMore: true })
+  // No pages beyond the window: the union is the whole list, so a row missing from it is gone.
+  const whole = [{ sessions: [row('fresh'), row('a'), row('b'), row('c')], hasMore: false }]
+  assert.deepEqual(mergedRefresh(whole, before), { sessions: [row('fresh'), row('a'), row('b'), row('c')], hasMore: false })
 })

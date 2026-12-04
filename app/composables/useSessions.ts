@@ -1,5 +1,5 @@
 import type { PinRowIdentity } from '~~/shared/pins'
-import { SESSION_PAGE_SIZE } from '~~/shared/session-page'
+import { mergedRefresh, SESSION_PAGE_SIZE } from '~~/shared/session-page'
 
 export interface SessionSummary extends PinRowIdentity {
   title: string
@@ -123,15 +123,10 @@ export function useSessions() {
     return run(async () => {
       const count = Math.max(1, loadedPages.value)
       const pages = await Promise.all(Array.from({ length: count }, (_, index) => fetchPage(index * SESSION_PAGE_SIZE)))
-      const unique = new Map<string, SessionSummary>()
-      for (const page of pages) {
-        for (const session of page.sessions) {
-          if (!unique.has(session.id)) unique.set(session.id, session)
-        }
-      }
-      sessions.value = [...unique.values()]
+      const merged = mergedRefresh(pages, sessions.value)
+      sessions.value = merged.sessions
       loadedPages.value = count
-      hasMore.value = pages.at(-1)?.hasMore === true
+      hasMore.value = merged.hasMore
     })
   }
 
