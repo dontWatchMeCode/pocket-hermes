@@ -7,6 +7,16 @@
 export const DRAFT_KEY_PREFIX = 'hermes-pwa:draft:'
 /** The start page's draft id. Session ids are UUID-like, so this never collides. */
 export const NEW_DRAFT_ID = 'new'
+
+/** Drop another page's stored draft — the chat page consuming a start-page handoff. */
+export function forgetDraftOf(id: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(draftKey(id))
+  } catch {
+    // Unreadable storage leaves a stale draft; expiry pruning will take it.
+  }
+}
 /**
  * Beyond this a prompt is not a draft but a payload. It is left unsaved instead of being
  * truncated: restoring half of a prompt would send half of a prompt.

@@ -10,7 +10,8 @@ import { useReadOnly } from '~/composables/useReadOnly'
 
 const input = ref('')
 // The start page has no session yet, so its draft lives under one fixed key.
-const draft = useDraft(NEW_DRAFT_ID, input)
+// Restores and saves the start page's stored draft; the composable's return is unused here.
+useDraft(NEW_DRAFT_ID, input)
 const composer = ref<{ setCaret: (position: number) => void } | null>(null)
 const pending = useStartDraft()
 const { items: attachments, error: attachmentError, add: addAttachments, remove: removeAttachment, take: takeAttachments, adopt: adoptAttachments, clear: clearAttachments } = useChatAttachments()
@@ -78,8 +79,8 @@ async function submit() {
       if (disposed) clearAttachments()
     })
     if (!entered) throw new Error('Could not open the new conversation')
-    // The chat page owns the text now; a restored copy here would be sent twice.
-    draft.forget()
+    // The stored start draft stays until the chat page consumes the handoff: between this
+    // navigation and the page's first ready, it is the only durable copy of the text.
   } catch {
     error.value = 'Could not open a new chat. Your draft is unchanged; try again.'
   } finally { creating.value = false }

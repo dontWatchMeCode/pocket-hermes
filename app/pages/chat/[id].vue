@@ -3,6 +3,7 @@ import type { ChatNotice } from '~/components/chat/Notices.vue'
 import type { ServerRequest } from '~~/third_party/hermes/json-rpc-channel'
 import type { CommandDispatchResult, SlashExecResult } from '~~/third_party/hermes/gateway-contract.generated'
 import { isBuiltinDispatchRefusal, isLocalChatCommand, parseSlashCommand } from '~~/shared/composer-triggers'
+import { forgetDraftOf, NEW_DRAFT_ID } from '~~/shared/draft'
 import { findSessionRow } from '~~/shared/pins'
 import { delegateRunningLabel } from '~~/shared/session-badges'
 import { attachmentLabel } from '~~/shared/attachments'
@@ -542,6 +543,8 @@ watch(ready, (value) => {
   input.value = draft.text
   adoptAttachments(draft.attachments)
   submit()
+  // Consumed: the start page's stored copy is now a duplicate waiting to be re-sent.
+  forgetDraftOf(NEW_DRAFT_ID)
 }, { immediate: true })
 
 watch(() => mock.value, (value) => {
