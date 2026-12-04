@@ -94,7 +94,8 @@ test('every off-origin link opens in a new tab; in-app, mailto and relative ones
   }
   assert.match(link('https://example.com/a?b=1'), /"target":"_blank","rel":"noopener noreferrer"/)
   assert.doesNotMatch(link('mailto:x@y.z'), /"target"/)
-  assert.doesNotMatch(link('/docs'), /"target"/)
+  // A model's file path is not an app route: the label stays, the navigation does not.
+  assert.doesNotMatch(output, /"href":"\/docs"/)
   // Protocol-relative and backslash links are absolute, so the app must not navigate to them.
   assert.match(link('//evil.example/x'), /"target":"_blank","rel":"noopener noreferrer"/)
   assert.match(await parse('<a href="https:\\evil.example/y">x</a>'), /"target":"_blank"/)
@@ -119,4 +120,18 @@ test('every off-origin link opens in a new tab; in-app, mailto and relative ones
   for (const html of ['<a :href=\'"javascript:alert(1)"\'>x</a>', '<a v-bind:href=\'"javascript:alert(1)"\'>x</a>']) {
     assert.doesNotMatch(await parse(html), /javascript/i)
   }
+})
+
+test('model file paths stay text; real app routes keep their link', async () => {
+  const output = await parse('[report](/home/me/report.md) and [notes](~/notes.md) and [chat](/chat/abc) and [top](/) and [frag](#section)')
+  assert.doesNotMatch(output, /"href":"\/home\/me\/report\.md"/)
+  assert.doesNotMatch(output, /"href":"~\/notes\.md"/)
+  assert.doesNotMatch(output, /"href":"\/~\/notes\.md"/)
+  assert.match(output, /"href":"\/chat\/abc"/)
+  assert.doesNotMatch(output.slice(output.indexOf('"href":"/chat/abc"')), /"target"/)
+  assert.match(output, /"href":"\/"/)
+  assert.match(output, /"href":"#section"/)
+  // The labels survive so a reader can still see what the model meant to point at.
+  assert.match(output, /"report"/)
+  assert.match(output, /"notes"/)
 })

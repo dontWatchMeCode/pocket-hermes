@@ -110,7 +110,14 @@ function externalLink(tag: string, props: Props) {
     return
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return
-  if (url.origin === APP_ORIGIN) return
+  if (url.origin === APP_ORIGIN) {
+    // A model's file paths (`/home/…`, `~/notes.md`) resolve in-app but are not app routes:
+    // following one would client-route the conversation view into a 404. Only real routes
+    // stay clickable; the label text survives either way.
+    if (url.pathname === '/' || url.pathname.startsWith('/chat/')) return
+    Reflect.deleteProperty(props, 'href')
+    return
+  }
   props.target = '_blank'
   props.rel = 'noopener noreferrer'
 }
