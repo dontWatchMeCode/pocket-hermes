@@ -9,9 +9,12 @@ useHead({
     { key: 'theme-color', name: 'theme-color', content: '#111111' }
   ],
   link: [
-    { rel: 'icon', href: '/favicon.ico' },
+    // The .ico is for browsers without SVG favicons; `sizes="any"` keeps them off the SVG.
+    { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
+    { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
     { rel: 'manifest', href: '/manifest.webmanifest' },
-    { rel: 'apple-touch-icon', href: '/icon-192.png' }
+    // Opaque and full-bleed: iOS rounds the corners itself.
+    { rel: 'apple-touch-icon', href: '/icon-touch-180.png' }
   ],
   htmlAttrs: { lang: 'en' }
 })
