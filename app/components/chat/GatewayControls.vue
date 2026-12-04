@@ -47,6 +47,22 @@ watch(keys, (next, previous) => {
 }, { flush: 'post' })
 
 const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for session', always: 'Always allow', deny: 'Deny' }
+
+// `always` writes a permanent rule to the gateway config: it never fires from one tap. The
+// confirm step is per card, so two cards asking at once confirm independently.
+const confirming = ref('')
+function choose(control: ServerRequest, choice: string) {
+  if (choice === 'always') {
+    confirming.value = confirming.value === control.id ? '' : control.id
+    return
+  }
+  confirming.value = ''
+  emit('approve', control, choice)
+}
+function confirmAlways(control: ServerRequest) {
+  confirming.value = ''
+  emit('approve', control, 'always')
+}
 </script>
 
 <template>
@@ -66,18 +82,43 @@ const LABELS: Record<string, string> = { once: 'Allow once', session: 'Allow for
           {{ control.params.description }}
         </p>
         <pre v-if="control.params.command" class="mb-3 max-h-32 overflow-auto whitespace-pre-wrap text-xs">{{ control.params.command }}</pre>
+        <div v-if="confirming === control.id" class="mb-2 text-sm text-(--chat-muted)">
+          Allow commands like this permanently? This writes a rule the gateway keeps.
+        </div>
         <div class="flex flex-wrap gap-2">
-          <UButton
-            v-for="choice in approvalChoices(control)"
-            :key="choice"
-            class="min-h-10"
-            :disabled="disabled"
-            :color="choice === 'deny' ? 'neutral' : 'primary'"
-            variant="soft"
-            @click="emit('approve', control, choice)"
-          >
-            {{ LABELS[choice] }}
-          </UButton>
+          <template v-if="confirming === control.id">
+            <UButton
+              class="min-h-10"
+              :disabled="disabled"
+              color="primary"
+              variant="soft"
+              @click="confirmAlways(control)"
+            >
+              Yes, always allow
+            </UButton>
+            <UButton
+              class="min-h-10"
+              :disabled="disabled"
+              color="neutral"
+              variant="soft"
+              @click="confirming = ''"
+            >
+              Cancel
+            </UButton>
+          </template>
+          <template v-else>
+            <UButton
+              v-for="choice in approvalChoices(control)"
+              :key="choice"
+              class="min-h-10"
+              :disabled="disabled"
+              :color="choice === 'deny' ? 'neutral' : 'primary'"
+              variant="soft"
+              @click="choose(control, choice)"
+            >
+              {{ LABELS[choice] }}
+            </UButton>
+          </template>
         </div>
       </template>
 
