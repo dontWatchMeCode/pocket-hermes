@@ -22,7 +22,7 @@ Rules that bind every session in this folder.
 
 ## Sync
 
-- Remote is `http://gitea:3000/agents/hermes-pwa.git`, branch `main`. Push after every completed step, not at the end of a session.
+- Remote is `https://github.com/dontWatchMeCode/pocket-hermes`, branch `main`. Push after every completed step, not at the end of a session.
 - Commit messages: `area: what changed`, imperative, no emoji.
 
 ## Secrets

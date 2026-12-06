@@ -1,5 +1,5 @@
 {
-  "name": "hermes-pwa",
+  "name": "pocket-hermes",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.16.1",

@@ -2,6 +2,7 @@
 useHead({
   meta: [
     { charset: 'utf-8' },
+    { name: 'apple-mobile-web-app-title', content: 'Pocket Hermes' },
     // Chrome on Android resizes the layout for the keyboard with this; iOS ignores it and is
     // handled by plugins/viewport.client.ts.
     { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
@@ -20,7 +21,7 @@ useHead({
 })
 
 useSeoMeta({
-  title: 'Hermes',
+  title: 'Pocket Hermes',
   description: 'Personal Hermes client',
   robots: 'noindex, nofollow'
 })

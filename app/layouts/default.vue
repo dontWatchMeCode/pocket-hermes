@@ -16,7 +16,7 @@ const activeId = computed(() => routeRow.value?.id ?? routeId.value)
 const mock = computed(() => route.query.mock === '1')
 const currentTitle = computed(() => {
   if (routeRow.value) return routeRow.value.title
-  return routeId.value ? NEW_CHAT_TITLE : 'Hermes'
+  return routeId.value ? NEW_CHAT_TITLE : 'Pocket Hermes'
 })
 
 function newChat() {

@@ -36,4 +36,3 @@ then). Compare repeated isolated runs on base and head before changing behaviour
 - [ ] Keep: scrolling away still stops following; a click or downward wheel at the bottom
       still doesn't.
 - [ ] Harness: live-edge step passes 10/10 runs, including under load.
-- [ ] Update the follow description in `docs/plan.md` if the rule changes.

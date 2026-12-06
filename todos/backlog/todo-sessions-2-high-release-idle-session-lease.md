@@ -39,5 +39,5 @@ Workaround today: restart the dashboard process (releases every lease at once).
 - [ ] Re-opening a released chat must resume cleanly (a fresh `session.resume`, no stale runtime id).
 - [ ] Tests: policy accepts/rejects the new frame (`tests/gateway.test.ts`); harness covers
       release-on-leave when idle and no release while a turn runs (`tests/gateway-chat.test.ts`).
-- [ ] Note the lease behaviour in `docs/plan.md`. Revisit once upstream PR #152402 (refuse
-      resume only while a turn runs) is deployed; drop the workaround if it is then redundant.
+- [ ] Revisit once upstream PR #152402 (refuse resume only while a turn runs) is deployed;
+      drop the workaround if it is then redundant.

@@ -1,6 +1,6 @@
 {
-  "name": "Hermes",
-  "short_name": "Hermes",
+  "name": "Pocket Hermes",
+  "short_name": "Pocket Hermes",
   "description": "Personal Hermes client",
   "start_url": "/",
   "scope": "/",
